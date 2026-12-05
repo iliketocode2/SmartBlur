@@ -123,3 +123,15 @@ def test_motion_history_reports_travel():
 def test_gather_evidence_skips_excluded_and_handles_no_hands():
     out = gather_evidence([], BOXES, ["cup", "keyboard"], [1, 2], excluded=["keyboard"])
     assert [e.track_id for e in out] == [1] and out[0].landmarks == 0
+
+
+def test_edge_anchor_with_motion_acquires_and_keeps_lock():
+    from smartblur.intent import touches_edge
+    assert touches_edge(np.array([0, 100, 50, 200]), 640, 360, 10)        # left border
+    assert touches_edge(np.array([300, 300, 350, 355]), 640, 360, 10)     # bottom border
+    assert not touches_edge(np.array([300, 0, 350, 50]), 640, 360, 10)    # top doesn't count
+    moving = ObjectEvidence(0, 5, "knife", 0.0, 0, 0.0, 0.05, edge=True)
+    still = ObjectEvidence(0, 5, "knife", 0.0, 0, 0.0, 0.0, edge=True)
+    assert choose([moving], None, BOXES).reason == "edge+motion"
+    assert choose([still], None, BOXES) is None            # a static shelf object at the edge
+    assert choose([still], 5, BOXES).reason == "edge"      # but a locked object stays locked

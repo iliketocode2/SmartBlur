@@ -41,7 +41,8 @@ class ObjectWorker:
         if self.device == "CPU-ORT" and cfg.device.upper() == "NPU":
             self.device = accelerate(self.model, "GPU")   # NPU missing: try the iGPU next
         self.tracker = ByteTrackTracker(
-            frame_rate=cfg.fps, track_activation_threshold=cfg.det_confidence + 0.05,
+            frame_rate=cfg.fps, track_activation_threshold=cfg.det_confidence,
+            high_conf_det_threshold=cfg.tracker_high_conf or cfg.det_confidence,   # 0.6 default: low-conf objects stay id -1
             lost_track_buffer=15, minimum_consecutive_frames=1,
         )
         self._lock = threading.Lock()

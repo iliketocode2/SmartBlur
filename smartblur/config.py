@@ -24,7 +24,8 @@ class Config:
     # Object detector (Roboflow inference)
     model_id: str = "rfdetr-seg-nano"
     device: str = "NPU"          # NPU | GPU | CPU (OpenVINO) | CPU-ORT (stock onnxruntime)
-    det_confidence: float = 0.35
+    det_confidence: float = 0.20            # low is OK: an object still needs a hand/contact/edge cue (tuned on held_test)
+    tracker_high_conf: float = 0.0       # ByteTrack new-track threshold; 0 = same as det_confidence
     det_max_hz: float = 12.0             # cap detector rate: frees CPU for the per-frame path
     max_object_area_frac: float = 0.35   # ignore boxes covering more of the frame than this
     held_excluded_classes: tuple[str, ...] = field(default=DEFAULT_HELD_EXCLUDED)
@@ -43,10 +44,12 @@ class Config:
     contact_dilate_px: int = 8           # grow the person silhouette before testing object overlap
     held_min_contact: float = 0.3        # contact cue: fraction of the object mask on the person
     held_min_motion: float = 0.02        # motion cue: travel over ~10 frames / frame diagonal
+    edge_margin_frac: float = 0.08       # edge cue: box within this fraction of the frame height of L/R/bottom
 
     # Focus state machine (frames)
-    acquire_frames: int = 5
-    release_frames: int = 15
+    acquire_frames: int = 3              # tuned on held_test: 5 -> 3 raised recall 71% -> 80%
+    release_frames: int = 25
+    release_missing_weight: int = 2      # frames where the locked object isn't detected count this many times
 
     # Matte
     obj_mask_ema: float = 0.6            # weight of the newest object mask

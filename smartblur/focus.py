@@ -27,9 +27,10 @@ class FocusSnapshot:
 
 
 class FocusStateMachine:
-    def __init__(self, acquire: int = 5, release: int = 15) -> None:
+    def __init__(self, acquire: int = 5, release: int = 15, missing_weight: int = 2) -> None:
         self.acquire = acquire
         self.release = release
+        self.missing_weight = missing_weight
         self.state = State.IDLE
         self.locked_id: int | None = None
         self.cand_id: int | None = None
@@ -39,8 +40,13 @@ class FocusStateMachine:
     def _progress(self) -> float:
         return min(1.0, self.cand_count / self.acquire) if self.cand_id is not None else 0.0
 
-    def update(self, evidence_id: int | None) -> FocusSnapshot:
-        """`evidence_id`: track id of the object the user is showing this frame, or None."""
+    def update(self, evidence_id: int | None, locked_visible: bool = True) -> FocusSnapshot:
+        """`evidence_id`: track id of the object the user is showing this frame, or None.
+
+        `locked_visible`: whether the locked object was detected at all this frame. Missing
+        frames count double, so a put-down object releases fast instead of leaving a stale
+        sharp region behind.
+        """
         prev_locked = self.locked_id
 
         # Accumulate evidence for a (new) candidate, decay it when absent.
@@ -64,7 +70,7 @@ class FocusStateMachine:
             if evidence_id == self.locked_id:
                 self.miss = 0
             elif prev_locked == self.locked_id:   # no evidence for an existing lock
-                self.miss += 1
+                self.miss += 1 if locked_visible else self.missing_weight
                 if self.miss >= self.release:
                     self.locked_id, self.miss = None, 0
 

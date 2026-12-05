@@ -57,6 +57,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--source", help="video file instead of the webcam")
     ap.add_argument("--sync", action="store_true",
                     help="with --source: process every frame and run detection inline (deterministic eval)")
+    ap.add_argument("--det-ratio", type=float, default=1.0,
+                    help="with --sync: run detection on this share of frames, to mimic the live detector rate "
+                         "(live: 12 Hz detector / ~17 fps loop = 0.68)")
     ap.add_argument("--device", default=Config.device, help="NPU | GPU | CPU | CPU-ORT")
     ap.add_argument("--model", default=Config.model_id, help="Roboflow model id / alias")
     ap.add_argument("--no-vcam", action="store_true", help="don't send to the OBS Virtual Camera")
@@ -66,7 +69,20 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--record-raw", help="write the raw camera frames to this .mp4 path (for replay)")
     ap.add_argument("--log", help="write a per-frame JSONL log (hands, detections, cues, focus)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="override any Config field, e.g. --set det_confidence=0.3 (repeatable)")
     return ap.parse_args()
+
+
+def apply_overrides(cfg: Config, pairs: list[str]) -> None:
+    for pair in pairs:
+        key, _, raw = pair.partition("=")
+        if not hasattr(cfg, key):
+            raise SystemExit(f"--set: unknown config field {key!r}")
+        current = getattr(cfg, key)
+        value = raw.lower() in ("1", "true", "yes") if isinstance(current, bool) else type(current)(raw)
+        setattr(cfg, key, value)
+        log.info("config %s = %r", key, value)
 
 
 def frame_log(frame_id: int, t: float, hands, evidence, cand, snap) -> dict:
@@ -74,7 +90,7 @@ def frame_log(frame_id: int, t: float, hands, evidence, cand, snap) -> dict:
         "frame": frame_id, "t": round(t, 3),
         "hands": len(hands),
         "objects": [{"id": e.track_id, "cls": e.class_name, "tips": round(e.fingertips, 2), "lms": e.landmarks,
-                     "contact": round(e.contact, 2), "motion": round(e.motion, 3)} for e in evidence],
+                     "contact": round(e.contact, 2), "motion": round(e.motion, 3), "edge": e.edge} for e in evidence],
         "evidence": None if cand is None else {"id": cand.track_id, "reason": cand.reason},
         "state": snap.state.value, "locked": snap.locked_id,
     }
@@ -87,6 +103,7 @@ def main() -> None:
     if applied:
         log.info("Process tuning: %s", ", ".join(applied))
     cfg = Config(device=args.device, model_id=args.model)
+    apply_overrides(cfg, args.set)
     sx, sy = cfg.frame_w / cfg.work_w, cfg.frame_h / cfg.work_h
     sync = bool(args.sync and args.source)
 
@@ -102,7 +119,7 @@ def main() -> None:
     if not sync:
         worker.start()
     log.info("Object model on %s%s", worker.device, " (sync)" if sync else "")
-    focus = FocusStateMachine(cfg.acquire_frames, cfg.release_frames)
+    focus = FocusStateMachine(cfg.acquire_frames, cfg.release_frames, cfg.release_missing_weight)
     matte = MatteComposer(cfg.obj_mask_ema, cfg.obj_mask_dilate_px, cfg.fade_seconds)
     motion = intent.MotionHistory(window=10, diag=float(np.hypot(cfg.work_w, cfg.work_h)))
 
@@ -122,6 +139,7 @@ def main() -> None:
     timer = StageTimer()
     last_id, start, last_t, n, ts_ms = 0, time.perf_counter(), time.perf_counter(), 0, 0
     last_obj_frame = -1
+    det_credit = 1.0
     try:
         while True:
             frame_id, frame = capture.latest(after_id=last_id)
@@ -152,7 +170,12 @@ def main() -> None:
             hands = hand_tracker.process(image, ts_ms)
             timer.add("hands", (time.perf_counter() - t) * 1000)
 
-            obj = worker.detect_sync(frame_id, frame) if sync else worker.latest()
+            if sync:
+                det_credit += args.det_ratio
+                if det_credit >= 1.0:
+                    det_credit -= 1.0
+                    worker.detect_sync(frame_id, frame)
+            obj = worker.latest()
             det = obj.detections if obj is not None else None
             if obj is not None and obj.frame_id != last_obj_frame and det.tracker_id is not None:
                 motion.update(det.tracker_id, det.xyxy)
@@ -164,11 +187,14 @@ def main() -> None:
                 evidence = intent.gather_evidence(
                     [h.points for h in hands], det.xyxy, det.data["class_name"], det.tracker_id,
                     masks=det.mask, person_dilated=person_dil, motion=motion,
-                    excluded=cfg.held_excluded_classes, expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px)
+                    excluded=cfg.held_excluded_classes, expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px,
+                    frame_size=(cfg.work_w, cfg.work_h), edge_margin=cfg.edge_margin_frac * cfg.work_h)
                 cand = intent.choose(evidence, focus.locked_id, det.xyxy,
                                      min_fingertips=cfg.held_min_score, min_landmarks=cfg.held_min_landmarks,
                                      min_contact=cfg.held_min_contact, min_motion=cfg.held_min_motion)
-            snap = focus.update(cand.track_id if cand else None)
+            locked_visible = (focus.locked_id is not None and det is not None and det.tracker_id is not None
+                              and bool(np.any(det.tracker_id == focus.locked_id)))
+            snap = focus.update(cand.track_id if cand else None, locked_visible)
             if snap.changed:
                 if snap.locked_id is None:
                     log.info("focus released")

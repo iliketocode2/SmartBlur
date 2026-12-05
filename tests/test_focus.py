@@ -40,3 +40,10 @@ def test_switching_objects_requires_full_acquire():
 def test_progress_reports_fraction():
     fsm = FocusStateMachine(acquire=4, release=10)
     assert fsm.update(9).progress == 0.25
+
+
+def test_missing_object_releases_twice_as_fast():
+    fsm = FocusStateMachine(acquire=1, release=10)
+    fsm.update(1)
+    snaps = [fsm.update(None, locked_visible=False) for _ in range(5)]
+    assert snaps[-2].locked_id == 1 and snaps[-1].locked_id is None

@@ -8,10 +8,13 @@ Evidence for "held", per object:
             but it needs MediaPipe to find the hand, which fails when the hand is cut off by
             the frame edge or wrapped around the object.
   contact : the object's mask overlaps the person's silhouette (the arm or torso it's held against).
-  motion  : the object moved recently. Desk objects sitting in front of you have contact
-            but no motion.
+  edge    : the object touches the left, right or bottom frame edge. Its holder is out of view:
+            the hand is cropped by the frame, so neither MediaPipe nor the person matte sees it.
+  motion  : the object moved recently. Desk objects in front of you and shelf objects at the
+            frame edge are anchored but don't move.
 
-Acquiring focus needs `hand`, or `contact` plus `motion`. Keeping focus needs `hand` or `contact`.
+"Anchored" means contact or edge. Acquiring focus needs `hand`, or anchored plus `motion`.
+Keeping focus needs `hand` or anchored.
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ class ObjectEvidence:
     landmarks: int      # number of hand landmarks on the expanded box (best hand)
     contact: float      # fraction of the object mask overlapping the dilated person silhouette
     motion: float       # recent box-centre travel, as a fraction of the frame diagonal
+    edge: bool = False  # box touches the left/right/bottom frame border
 
     def hand_cue(self, min_fingertips: float, min_landmarks: int) -> bool:
         return self.fingertips >= min_fingertips or self.landmarks >= min_landmarks
@@ -93,6 +97,12 @@ def contact_fraction(obj_mask: np.ndarray | None, box: np.ndarray, person_dilate
     return float(region.mean()) if region.size else 0.0
 
 
+def touches_edge(box: np.ndarray, width: int, height: int, margin: float) -> bool:
+    """Box within `margin` px of the left, right or bottom border (not the top: ceilings and shelves)."""
+    x1, _, x2, y2 = box
+    return bool(x1 <= margin or x2 >= width - 1 - margin or y2 >= height - 1 - margin)
+
+
 class MotionHistory:
     """Remembers recent box centres per track id; reports how far each object travelled."""
 
@@ -131,6 +141,8 @@ def gather_evidence(
     excluded: Sequence[str] = (),
     expand: float = 0.15,
     min_px: float = 0.0,
+    frame_size: tuple[int, int] | None = None,
+    edge_margin: float = 0.0,
 ) -> list[ObjectEvidence]:
     out = []
     excluded_set = set(excluded)
@@ -144,7 +156,8 @@ def gather_evidence(
         if person_dilated is not None:
             contact = contact_fraction(masks[i] if masks is not None else None, box, person_dilated)
         mot = motion.motion(tid) if motion is not None and tid >= 0 else 0.0
-        out.append(ObjectEvidence(i, tid, str(class_names[i]), tips, lms, contact, mot))
+        edge = touches_edge(box, *frame_size, edge_margin) if frame_size is not None and edge_margin > 0 else False
+        out.append(ObjectEvidence(i, tid, str(class_names[i]), tips, lms, contact, mot, edge))
     return out
 
 
@@ -166,14 +179,16 @@ def choose(
     """
     best: tuple[tuple, Candidate] | None = None
     for ev in evidence:
+        if ev.track_id < 0 and locked_id is not None:   # untracked detections can't hold a lock
+            continue
         hand = ev.hand_cue(min_fingertips, min_landmarks)
-        contact = ev.contact >= min_contact
+        anchor = "contact" if ev.contact >= min_contact else ("edge" if ev.edge else None)
         if hand:
             rank, reason, score = 2, "hand", max(ev.fingertips, ev.landmarks / 21)
-        elif contact and ev.motion >= min_motion:
-            rank, reason, score = 1, "contact+motion", ev.contact
-        elif contact and ev.track_id == locked_id:
-            rank, reason, score = 1, "contact", ev.contact
+        elif anchor and ev.motion >= min_motion:
+            rank, reason, score = 1, f"{anchor}+motion", max(ev.contact, 0.5 * ev.edge)
+        elif anchor and ev.track_id == locked_id:
+            rank, reason, score = 1, anchor, max(ev.contact, 0.5 * ev.edge)
         else:
             continue
         b = boxes[ev.index]

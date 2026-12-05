@@ -1,0 +1,14 @@
+{
+  "clip": "recordings/held_test.mp4",
+  "time_base": "recordings/held_test.jsonl",
+  "note": "Seconds on the live run's clock (the time_base log's 't'), labelled from a 2 s contact sheet. Frames within `margin` s of a boundary are ignored.",
+  "margin": 0.75,
+  "holding": [
+    [3.0, 11.5, "blue gadget"],
+    [13.5, 19.5, "black case"],
+    [21.5, 32.5, "yellow card"],
+    [35.0, 52.5, "sharpie (incl. hand out of frame at 44-47 s)"],
+    [53.5, 61.0, "tape roll"]
+  ],
+  "end": 62.3
+}
