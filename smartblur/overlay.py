@@ -25,7 +25,8 @@ def _scaled(det: sv.Detections, sx: float, sy: float) -> sv.Detections:
 
 
 def draw(frame: np.ndarray, hands: list[Hand], det: sv.Detections | None, focus: FocusSnapshot,
-         scale: tuple[float, float], hud: list[str], cues: dict | None = None) -> np.ndarray:
+         scale: tuple[float, float], hud: list[str], cues: dict | None = None,
+         rays: list | None = None, cone_deg: float = 18.0) -> np.ndarray:
     """`cues`: track_id -> intent.ObjectEvidence, shown as h<landmarks> c<contact> m<motion>."""
     sx, sy = scale
     out = frame
@@ -61,6 +62,21 @@ def draw(frame: np.ndarray, hands: list[Hand], det: sv.Detections | None, focus:
         for i, p in enumerate(pts):
             color = (83, 168, 52) if i in FINGERTIPS else (200, 200, 200)
             cv2.circle(out, tuple(p), 5 if i in FINGERTIPS else 3, color, -1, cv2.LINE_AA)
+
+    for ray in rays or []:
+        s = np.array([sx, sy], dtype=np.float32)
+        o = ray.origin * s
+        if ray.foreshortened:   # pointing at the camera: show the fingertip search radius instead
+            cv2.circle(out, tuple(o.astype(int)), int(40 * sx), (0, 171, 249), 2, cv2.LINE_AA)
+            continue
+        length = 2000.0
+        end = (o + ray.direction * length).astype(int)
+        cv2.line(out, tuple(o.astype(int)), tuple(end), (0, 171, 249), 2, cv2.LINE_AA)
+        for sign in (-1, 1):   # cone edges
+            a = np.deg2rad(cone_deg) * sign
+            rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]], np.float32)
+            e = (o + rot @ ray.direction * length).astype(int)
+            cv2.line(out, tuple(o.astype(int)), tuple(e), (0, 171, 249), 1, cv2.LINE_AA)
 
     state_color = {State.IDLE: (166, 160, 154), State.CANDIDATE: (0, 171, 249), State.LOCKED: (83, 168, 52)}
     y = 30

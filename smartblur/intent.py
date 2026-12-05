@@ -215,3 +215,148 @@ def select_held(
         return None
     ev = gather_evidence(hands, boxes, class_names, track_ids, excluded=excluded, expand=expand, min_px=min_px)
     return choose(ev, None, boxes, min_fingertips=min_score, min_landmarks=99, min_contact=2.0)
+
+
+# --- pointing ------------------------------------------------------------------------
+
+WRIST_I, INDEX_MCP_I, INDEX_PIP_I, INDEX_TIP_I = 0, 5, 6, 8
+MIDDLE_MCP_I = 9
+CURL_FINGERS = ((10, 12), (14, 16))   # (PIP, TIP) of middle and ring
+
+
+@dataclass(frozen=True)
+class PointingRay:
+    origin: np.ndarray      # index fingertip (x, y)
+    direction: np.ndarray   # unit vector, knuckle -> fingertip
+    length_ratio: float     # |knuckle->tip| / hand size; small = pointing toward the camera
+
+    @property
+    def foreshortened(self) -> bool:
+        return self.length_ratio < 0.5
+
+
+def pointing_ray(points: np.ndarray, curl_ratio: float = 1.1, extend_ratio: float = 1.15) -> PointingRay | None:
+    """Return the pointing ray if this hand is pointing, else None.
+
+    Pointing = index extended (its tip is clearly farther from the wrist than its PIP joint)
+    while the middle and ring fingers are curled (tip no farther from the wrist than
+    `curl_ratio` x their PIP). Thumb and pinky are ignored; people point both ways.
+    """
+    wrist = points[WRIST_I]
+    hand_size = float(np.linalg.norm(points[MIDDLE_MCP_I] - wrist))
+    if hand_size < 1e-3:
+        return None
+
+    def d(i: int) -> float:
+        return float(np.linalg.norm(points[i] - wrist))
+
+    if d(INDEX_TIP_I) < extend_ratio * d(INDEX_PIP_I):
+        return None
+    if any(d(tip) > curl_ratio * d(pip) for pip, tip in CURL_FINGERS):
+        return None
+    vec = points[INDEX_TIP_I] - points[INDEX_MCP_I]
+    length = float(np.linalg.norm(vec))
+    if length < 1e-3:
+        return None
+    return PointingRay(points[INDEX_TIP_I].astype(np.float32), (vec / length).astype(np.float32),
+                       length / hand_size)
+
+
+def ray_hits_box(origin: np.ndarray, direction: np.ndarray, box: np.ndarray) -> float | None:
+    """Distance along the ray to the box (slab test), or None if it misses / box is behind."""
+    t_near, t_far = -np.inf, np.inf
+    for axis in (0, 1):
+        lo, hi = box[axis], box[axis + 2]
+        o, v = origin[axis], direction[axis]
+        if abs(v) < 1e-9:
+            if not lo <= o <= hi:
+                return None
+            continue
+        t1, t2 = (lo - o) / v, (hi - o) / v
+        t_near, t_far = max(t_near, min(t1, t2)), min(t_far, max(t1, t2))
+    if t_near > t_far or t_far < 0:
+        return None
+    return float(max(t_near, 0.0))
+
+
+def box_distance(point: np.ndarray, box: np.ndarray) -> float:
+    dx = max(box[0] - point[0], 0.0, point[0] - box[2])
+    dy = max(box[1] - point[1], 0.0, point[1] - box[3])
+    return float(np.hypot(dx, dy))
+
+
+def select_pointed(
+    rays: Sequence[PointingRay],
+    hands: Sequence[np.ndarray],
+    boxes: np.ndarray,
+    class_names: Sequence[str],
+    track_ids: Sequence[int] | None,
+    excluded: Sequence[str] = ("person",),
+    cone_deg: float = 18.0,
+    fallback_px: float = 40.0,
+    held_landmarks: int = 4,
+    expand: float = 0.15,
+    min_px: float = 0.0,
+    diag: float = 734.0,
+) -> tuple[Candidate | None, list[dict]]:
+    """Pick the object a pointing hand points at.
+
+    Cost per object = angle off the ray (0 if the ray passes through the box) / cone, plus
+    a small distance term so the nearest object along the ray wins. Objects that a hand is
+    holding are skipped. For a foreshortened ray (pointing at the camera) only objects
+    within `fallback_px` of the fingertip qualify.
+    Returns (best candidate or None, per-object debug info).
+    """
+    if not len(rays) or not len(boxes):
+        return None, []
+    excluded_set = set(excluded)
+    cone = np.deg2rad(cone_deg)
+    best: tuple[float, Candidate] | None = None
+    debug = []
+    for i, box in enumerate(boxes):
+        if class_names[i] in excluded_set:
+            continue
+        if any(landmarks_on_box(h, box, expand, min_px) >= held_landmarks for h in hands):
+            continue   # being held, not pointed at
+        tid = int(track_ids[i]) if track_ids is not None else -1
+        center = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], np.float32)
+        for ray in rays:
+            if ray.foreshortened:
+                dist = box_distance(ray.origin, box)
+                if dist > fallback_px:
+                    continue
+                angle, along = 0.0, dist
+            else:
+                along = ray_hits_box(ray.origin, ray.direction, box)
+                if along is not None:
+                    angle = 0.0
+                else:
+                    v = center - ray.origin
+                    norm = float(np.linalg.norm(v))
+                    if norm < 1e-3:
+                        continue
+                    angle = float(np.arccos(np.clip(np.dot(v / norm, ray.direction), -1.0, 1.0)))
+                    if angle > cone:
+                        continue
+                    along = norm
+            cost = angle / cone + 0.5 * along / diag
+            debug.append({"id": tid, "cls": str(class_names[i]), "angle": round(float(np.rad2deg(angle)), 1),
+                          "dist": round(along, 1)})
+            cand = Candidate(i, tid, 1.0 - min(cost, 1.0), "pointed")
+            if best is None or cost < best[0]:
+                best = (cost, cand)
+    return (best[1] if best else None), debug
+
+
+def merge(held: Candidate | None, pointed: Candidate | None, locked_id: int | None) -> Candidate | None:
+    """One piece of evidence per frame: whichever supports the current lock, else a hand-held
+    object, else the pointed-at object, else contact/edge evidence."""
+    options = [c for c in (held, pointed) if c is not None]
+    if not options:
+        return None
+    for c in options:
+        if c.track_id == locked_id:
+            return c
+    if held is not None and held.reason == "hand":
+        return held
+    return pointed or held

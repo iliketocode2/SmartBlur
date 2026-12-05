@@ -196,6 +196,18 @@ def main() -> None:
                 cand = intent.choose(evidence, focus.locked_id, det.xyxy,
                                      min_fingertips=cfg.held_min_score, min_landmarks=cfg.held_min_landmarks,
                                      min_contact=cfg.held_min_contact, min_motion=cfg.held_min_motion)
+            rays = []
+            if cfg.pointing_enabled:
+                rays = [r for r in (intent.pointing_ray(h.points) for h in hands) if r is not None]
+            pointed_dbg: list[dict] = []
+            if rays and det is not None and len(det):
+                pointed, pointed_dbg = intent.select_pointed(
+                    rays, [h.points for h in hands], det.xyxy, det.data["class_name"], det.tracker_id,
+                    excluded=cfg.point_excluded_classes, cone_deg=cfg.point_cone_deg,
+                    fallback_px=cfg.point_fallback_px, held_landmarks=cfg.held_min_landmarks,
+                    expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px,
+                    diag=float(np.hypot(cfg.work_w, cfg.work_h)))
+                cand = intent.merge(cand, pointed, focus.locked_id)
             locked_visible = (focus.locked_id is not None and det is not None and det.tracker_id is not None
                               and bool(np.any(det.tracker_id == focus.locked_id)))
             snap = focus.update(cand.track_id if cand else None, locked_visible)
@@ -206,7 +218,12 @@ def main() -> None:
                     name = det.data["class_name"][cand.index] if cand else "?"
                     log.info("focus locked: %s #%s (%s)", name, snap.locked_id, cand.reason if cand else "?")
             if jsonl is not None:
-                jsonl.write(json.dumps(frame_log(frame_id, now - start, hands, evidence, cand, snap)) + "\n")
+                row = frame_log(frame_id, now - start, hands, evidence, cand, snap)
+                row["rays"] = [{"o": [round(float(v), 1) for v in r.origin],
+                                "d": [round(float(v), 3) for v in r.direction],
+                                "len": round(r.length_ratio, 2)} for r in rays]
+                row["pointed"] = pointed_dbg
+                jsonl.write(json.dumps(row) + "\n")
 
             obj_mask = None
             if snap.locked_id is not None and det is not None and det.mask is not None and det.tracker_id is not None:
@@ -233,7 +250,7 @@ def main() -> None:
                     + (f" | evidence: {cand.reason}" if cand else ""),
                 ]
                 cues = {e.track_id: e for e in evidence}
-                out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues)
+                out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues, rays, cfg.point_cone_deg)
 
             if vcam is not None:
                 vcam.send(out)

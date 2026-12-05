@@ -46,6 +46,12 @@ class Config:
     held_min_motion: float = 0.02        # motion cue: travel over ~10 frames / frame diagonal
     edge_margin_frac: float = 0.08       # edge cue: box within this fraction of the frame height of L/R/bottom
 
+    # Pointing
+    pointing_enabled: bool = True
+    point_cone_deg: float = 18.0          # objects within this angle of the finger ray qualify
+    point_fallback_px: float = 40.0       # pointing at the camera: only objects this close to the fingertip
+    point_excluded_classes: tuple[str, ...] = ("person",)
+
     # Focus state machine (frames)
     acquire_frames: int = 3              # tuned on held_test: 5 -> 3 raised recall 71% -> 80%
     release_frames: int = 25
