@@ -21,7 +21,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from . import intent, overlay
+from . import intent, overlay, regions
 from .capture import LatestFrameCapture, SequentialCapture
 from .compositor import blur_background
 from .config import Config
@@ -121,6 +121,18 @@ def main() -> None:
     log.info("Object model on %s%s", worker.device, " (sync)" if sync else "")
     focus = FocusStateMachine(cfg.acquire_frames, cfg.release_frames, cfg.release_missing_weight)
     matte = MatteComposer(cfg.obj_mask_ema, cfg.obj_mask_dilate_px, cfg.fade_seconds)
+    region_tracker = regions.RegionTracker()
+    text_finder = None
+    if cfg.pointing_text:
+        try:
+            from .text import TextFinder
+
+            text_finder = TextFinder(cfg.text_device)
+            log.info("Text detector on OpenVINO-%s", text_finder.device)
+        except Exception as e:  # noqa: BLE001 - optional feature; keep running without it
+            log.warning("Text pointing disabled: %s", e)
+    text_boxes = np.zeros((0, 4), np.float32)
+    pointing_frames = 0
     motion = intent.MotionHistory(window=10, diag=float(np.hypot(cfg.work_w, cfg.work_h)))
 
     vcam = None
@@ -200,22 +212,48 @@ def main() -> None:
             if cfg.pointing_enabled:
                 rays = [r for r in (intent.pointing_ray(h.points) for h in hands) if r is not None]
             pointed_dbg: list[dict] = []
-            if rays and det is not None and len(det):
-                pointed, pointed_dbg = intent.select_pointed(
-                    rays, [h.points for h in hands], det.xyxy, det.data["class_name"], det.tracker_id,
-                    excluded=cfg.point_excluded_classes, cone_deg=cfg.point_cone_deg,
-                    fallback_px=cfg.point_fallback_px, held_landmarks=cfg.held_min_landmarks,
-                    expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px,
-                    diag=float(np.hypot(cfg.work_w, cfg.work_h)))
-                cand = intent.merge(cand, pointed, focus.locked_id)
-            locked_visible = (focus.locked_id is not None and det is not None and det.tracker_id is not None
-                              and bool(np.any(det.tracker_id == focus.locked_id)))
+            live_regions: list = []
+            if rays and (cfg.pointing_regions or text_finder is not None):
+                t = time.perf_counter()
+                if text_finder is not None:
+                    if pointing_frames % cfg.text_every_n == 0:
+                        text_boxes = text_finder.find(frame, person_alpha)
+                        timer.add("text", (time.perf_counter() - t) * 1000)
+                    pointing_frames += 1
+                proposals = regions.propose(work, person_alpha) if cfg.pointing_regions else np.zeros((0, 4), np.float32)
+                if len(text_boxes):   # text grouping beats edge blobs where they overlap
+                    keep = regions.iou(proposals, text_boxes).max(axis=1) < 0.1 if len(proposals) else []
+                    proposals = np.concatenate([proposals[keep] if len(proposals) else proposals, text_boxes])
+                live_regions = regions.drop_overlapping(
+                    region_tracker.update(proposals), det.xyxy if det is not None and len(det) else None)
+                timer.add("regions", (time.perf_counter() - t) * 1000)
+            elif not rays:
+                pointing_frames, text_boxes = 0, np.zeros((0, 4), np.float32)
+            if rays:
+                det_n = len(det) if det is not None else 0
+                boxes = np.concatenate([det.xyxy if det_n else np.zeros((0, 4), np.float32),
+                                        np.array([r.box for r in live_regions], np.float32).reshape(-1, 4)])
+                names = (list(det.data["class_name"]) if det_n else []) + ["region"] * len(live_regions)
+                ids = (list(det.tracker_id) if det_n and det.tracker_id is not None else [-1] * det_n)                     + [r.track_id for r in live_regions]
+                if len(boxes):
+                    pointed, pointed_dbg = intent.select_pointed(
+                        rays, [h.points for h in hands], boxes, names, ids,
+                        excluded=cfg.point_excluded_classes, cone_deg=cfg.point_cone_deg,
+                        fallback_px=cfg.point_fallback_px, held_landmarks=cfg.held_min_landmarks,
+                        expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px,
+                        diag=float(np.hypot(cfg.work_w, cfg.work_h)))
+                    cand = intent.merge(cand, pointed, focus.locked_id)
+            locked_region = region_tracker.get(focus.locked_id) if focus.locked_id is not None else None
+            locked_visible = locked_region is not None or (
+                focus.locked_id is not None and det is not None and det.tracker_id is not None
+                and bool(np.any(det.tracker_id == focus.locked_id)))
             snap = focus.update(cand.track_id if cand else None, locked_visible)
             if snap.changed:
                 if snap.locked_id is None:
                     log.info("focus released")
                 else:
-                    name = det.data["class_name"][cand.index] if cand else "?"
+                    name = "region" if snap.locked_id >= regions.REGION_ID_BASE else (
+                        det.data["class_name"][cand.index] if cand and det is not None and cand.index < len(det) else "?")
                     log.info("focus locked: %s #%s (%s)", name, snap.locked_id, cand.reason if cand else "?")
             if jsonl is not None:
                 row = frame_log(frame_id, now - start, hands, evidence, cand, snap)
@@ -223,10 +261,14 @@ def main() -> None:
                                 "d": [round(float(v), 3) for v in r.direction],
                                 "len": round(r.length_ratio, 2)} for r in rays]
                 row["pointed"] = pointed_dbg
+                row["regions"] = len(live_regions)
                 jsonl.write(json.dumps(row) + "\n")
 
             obj_mask = None
-            if snap.locked_id is not None and det is not None and det.mask is not None and det.tracker_id is not None:
+            region = region_tracker.get(snap.locked_id) if snap.locked_id is not None else None
+            if region is not None:   # pointed-at surface region: its whole (padded) box goes sharp
+                obj_mask = regions.box_mask(region.box, (cfg.work_h, cfg.work_w))
+            elif snap.locked_id is not None and det is not None and det.mask is not None and det.tracker_id is not None:
                 rows = np.flatnonzero(det.tracker_id == snap.locked_id)
                 if rows.size:
                     obj_mask = det.mask[rows[0]]
@@ -250,7 +292,7 @@ def main() -> None:
                     + (f" | evidence: {cand.reason}" if cand else ""),
                 ]
                 cues = {e.track_id: e for e in evidence}
-                out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues, rays, cfg.point_cone_deg)
+                out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues, rays, cfg.point_cone_deg, live_regions)
 
             if vcam is not None:
                 vcam.send(out)

@@ -221,6 +221,7 @@ def select_held(
 
 WRIST_I, INDEX_MCP_I, INDEX_PIP_I, INDEX_TIP_I = 0, 5, 6, 8
 MIDDLE_MCP_I = 9
+PINKY_MCP_I, PINKY_PIP_I, PINKY_TIP_I = 17, 18, 20
 CURL_FINGERS = ((10, 12), (14, 16))   # (PIP, TIP) of middle and ring
 
 
@@ -235,12 +236,17 @@ class PointingRay:
         return self.length_ratio < 0.5
 
 
-def pointing_ray(points: np.ndarray, curl_ratio: float = 1.1, extend_ratio: float = 1.15) -> PointingRay | None:
+def pointing_ray(points: np.ndarray, curl_ratio: float = 1.1, extend_ratio: float = 1.0) -> PointingRay | None:
     """Return the pointing ray if this hand is pointing, else None.
 
-    Pointing = index extended (its tip is clearly farther from the wrist than its PIP joint)
-    while the middle and ring fingers are curled (tip no farther from the wrist than
-    `curl_ratio` x their PIP). Thumb and pinky are ignored; people point both ways.
+    Pointing = index extended (tip farther from the wrist than its PIP joint) while the
+    middle and ring fingers are curled (tip no farther from the wrist than `curl_ratio` x
+    their PIP). The thumb is ignored; people point both ways.
+
+    Fallback: for a small hand seen from behind, MediaPipe sometimes swaps the finger
+    order and reports the *pinky* extended and the index curled (seen on a recorded clip,
+    arm stretched toward a wall sign). If the index isn't extended but the pinky is, and
+    the middle and ring are curled, the pinky gives the ray.
     """
     wrist = points[WRIST_I]
     hand_size = float(np.linalg.norm(points[MIDDLE_MCP_I] - wrist))
@@ -250,16 +256,19 @@ def pointing_ray(points: np.ndarray, curl_ratio: float = 1.1, extend_ratio: floa
     def d(i: int) -> float:
         return float(np.linalg.norm(points[i] - wrist))
 
-    if d(INDEX_TIP_I) < extend_ratio * d(INDEX_PIP_I):
-        return None
     if any(d(tip) > curl_ratio * d(pip) for pip, tip in CURL_FINGERS):
         return None
-    vec = points[INDEX_TIP_I] - points[INDEX_MCP_I]
+    if d(INDEX_TIP_I) >= extend_ratio * d(INDEX_PIP_I) * 1.0001:
+        mcp, tip = INDEX_MCP_I, INDEX_TIP_I
+    elif d(PINKY_TIP_I) >= 1.15 * d(PINKY_PIP_I) and d(INDEX_TIP_I) < d(INDEX_PIP_I):
+        mcp, tip = PINKY_MCP_I, PINKY_TIP_I
+    else:
+        return None
+    vec = points[tip] - points[mcp]
     length = float(np.linalg.norm(vec))
     if length < 1e-3:
         return None
-    return PointingRay(points[INDEX_TIP_I].astype(np.float32), (vec / length).astype(np.float32),
-                       length / hand_size)
+    return PointingRay(points[tip].astype(np.float32), (vec / length).astype(np.float32), length / hand_size)
 
 
 def ray_hits_box(origin: np.ndarray, direction: np.ndarray, box: np.ndarray) -> float | None:
@@ -298,6 +307,7 @@ def select_pointed(
     expand: float = 0.15,
     min_px: float = 0.0,
     diag: float = 734.0,
+    unholdable: Sequence[str] = ("region",),
 ) -> tuple[Candidate | None, list[dict]]:
     """Pick the object a pointing hand points at.
 
@@ -316,8 +326,9 @@ def select_pointed(
     for i, box in enumerate(boxes):
         if class_names[i] in excluded_set:
             continue
-        if any(landmarks_on_box(h, box, expand, min_px) >= held_landmarks for h in hands):
-            continue   # being held, not pointed at
+        if class_names[i] not in unholdable and any(
+                landmarks_on_box(h, box, expand, min_px) >= held_landmarks for h in hands):
+            continue   # being held, not pointed at (walls/whiteboards can't be held: fingertips touch them)
         tid = int(track_ids[i]) if track_ids is not None else -1
         center = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], np.float32)
         for ray in rays:

@@ -100,3 +100,20 @@ def test_merge_prefers_lock_then_hand_then_pointing():
     assert merge(held, pointed, 2) is pointed
     assert merge(contact, pointed, None) is pointed
     assert merge(None, None, None) is None
+
+
+def test_pinky_fallback_when_finger_order_is_swapped():
+    pts = pointing_hand(direction=(1, 0), origin=(100, 200))
+    side = pts[17] - pts[0]
+    pts[5:9] = [pts[0] + side * 0.9, pts[0] + side * 1.3, pts[0] + side * 1.1, pts[0] + side * 0.8]  # index curled
+    pts[17:21] = [pts[0] + (40, 22), pts[0] + (60, 22), pts[0] + (75, 22), pts[0] + (90, 22)]      # pinky out
+    ray = pointing_ray(pts)
+    assert ray is not None and np.allclose(ray.direction, [1, 0], atol=1e-5)
+
+
+def test_fingertip_touching_a_wall_region_still_counts_as_pointing():
+    hand = pointing_hand(direction=(1, 0), origin=(100, 200))
+    ray = pointing_ray(hand)
+    writing = np.array([[90, 150, 260, 250]], np.float32)   # the hand overlaps the writing it points at
+    assert select_pointed([ray], [hand], writing, ["book"], [1])[0] is None       # a book there = held
+    assert select_pointed([ray], [hand], writing, ["region"], [2])[0] is not None  # writing can't be held

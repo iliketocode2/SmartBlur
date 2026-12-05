@@ -26,7 +26,7 @@ def _scaled(det: sv.Detections, sx: float, sy: float) -> sv.Detections:
 
 def draw(frame: np.ndarray, hands: list[Hand], det: sv.Detections | None, focus: FocusSnapshot,
          scale: tuple[float, float], hud: list[str], cues: dict | None = None,
-         rays: list | None = None, cone_deg: float = 18.0) -> np.ndarray:
+         rays: list | None = None, cone_deg: float = 18.0, regions: list | None = None) -> np.ndarray:
     """`cues`: track_id -> intent.ObjectEvidence, shown as h<landmarks> c<contact> m<motion>."""
     sx, sy = scale
     out = frame
@@ -62,6 +62,17 @@ def draw(frame: np.ndarray, hands: list[Hand], det: sv.Detections | None, focus:
         for i, p in enumerate(pts):
             color = (83, 168, 52) if i in FINGERTIPS else (200, 200, 200)
             cv2.circle(out, tuple(p), 5 if i in FINGERTIPS else 3, color, -1, cv2.LINE_AA)
+
+    for reg in regions or []:   # class-agnostic pointing candidates (signs, writing, ...)
+        x1, y1, x2, y2 = (reg.box * np.array([sx, sy, sx, sy], dtype=np.float32)).astype(int)
+        locked = reg.track_id == focus.locked_id
+        color = (83, 168, 52) if locked else (200, 200, 0)
+        cv2.rectangle(out, (x1, y1), (x2, y2), color, 3 if locked else 1, cv2.LINE_AA)
+        if locked:
+            cv2.putText(out, "region SHARP", (x1, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+        elif reg.track_id == focus.candidate_id:
+            cv2.putText(out, f"region {int(focus.progress * 100)}%", (x1, max(14, y1 - 6)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 171, 249), 1, cv2.LINE_AA)
 
     for ray in rays or []:
         s = np.array([sx, sy], dtype=np.float32)

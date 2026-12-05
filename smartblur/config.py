@@ -51,6 +51,10 @@ class Config:
     point_cone_deg: float = 18.0          # objects within this angle of the finger ray qualify
     point_fallback_px: float = 40.0       # pointing at the camera: only objects this close to the fingertip
     point_excluded_classes: tuple[str, ...] = ("person",)
+    pointing_regions: bool = True         # also target edge-based regions (signs, frames) no detector names
+    pointing_text: bool = True            # also target text (whiteboard writing) via DocTR on the iGPU
+    text_device: str = "GPU"
+    text_every_n: int = 3                 # text doesn't move: run the text detector every N pointing frames
 
     # Focus state machine (frames)
     acquire_frames: int = 3              # tuned on held_test: 5 -> 3 raised recall 71% -> 80%

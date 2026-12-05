@@ -26,4 +26,5 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
 }
 
 & $py scripts\download_models.py
+& $py scripts\export_text_model.py
 & $py scripts\check_env.py
