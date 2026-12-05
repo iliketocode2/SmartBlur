@@ -1,14 +1,26 @@
 """Pure intent logic: which detected object (if any) is the user showing?
 
-No I/O, no models. Everything takes numpy arrays in work-resolution pixel coords, so
-it is unit-testable with synthetic keypoints and boxes.
+No I/O and no models. Everything takes numpy arrays in work-resolution pixel coords, so
+it is unit-testable with synthetic keypoints, boxes and masks.
+
+Evidence for "held", per object:
+  hand    : hand landmarks fall on the object's (expanded) box. This is the strongest cue,
+            but it needs MediaPipe to find the hand, which fails when the hand is cut off by
+            the frame edge or wrapped around the object.
+  contact : the object's mask overlaps the person's silhouette (the arm or torso it's held against).
+  motion  : the object moved recently. Desk objects sitting in front of you have contact
+            but no motion.
+
+Acquiring focus needs `hand`, or `contact` plus `motion`. Keeping focus needs `hand` or `contact`.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from typing import Sequence
 
+import cv2
 import numpy as np
 
 from .hands import FINGERTIPS
@@ -19,21 +31,158 @@ class Candidate:
     index: int          # row in the detections array
     track_id: int
     score: float
-    reason: str         # "held" (later: "pointed")
+    reason: str         # "hand" | "contact+motion" | "contact" (later: "pointed")
 
 
-def expand_box(box: np.ndarray, frac: float) -> np.ndarray:
+@dataclass(frozen=True)
+class ObjectEvidence:
+    index: int
+    track_id: int
+    class_name: str
+    fingertips: float   # fraction of fingertips on the expanded box (best hand)
+    landmarks: int      # number of hand landmarks on the expanded box (best hand)
+    contact: float      # fraction of the object mask overlapping the dilated person silhouette
+    motion: float       # recent box-centre travel, as a fraction of the frame diagonal
+
+    def hand_cue(self, min_fingertips: float, min_landmarks: int) -> bool:
+        return self.fingertips >= min_fingertips or self.landmarks >= min_landmarks
+
+
+def expand_box(box: np.ndarray, frac: float, min_px: float = 0.0) -> np.ndarray:
+    """Grow a box by `frac` of its size per axis, but by at least `min_px` on every side.
+
+    The floor matters for thin objects (pens, markers, cables): 15% of a 6 px wide box
+    is under 1 px, so fingers wrapped around the object would land outside it.
+    """
     x1, y1, x2, y2 = box
-    dw, dh = (x2 - x1) * frac / 2, (y2 - y1) * frac / 2
+    dw = max((x2 - x1) * frac / 2, min_px)
+    dh = max((y2 - y1) * frac / 2, min_px)
     return np.array([x1 - dw, y1 - dh, x2 + dw, y2 + dh], dtype=np.float32)
 
 
-def held_score(hand_points: np.ndarray, box: np.ndarray, expand: float = 0.15) -> float:
+def _inside(points: np.ndarray, box: np.ndarray) -> np.ndarray:
+    x1, y1, x2, y2 = box
+    return (points[:, 0] >= x1) & (points[:, 0] <= x2) & (points[:, 1] >= y1) & (points[:, 1] <= y2)
+
+
+def held_score(hand_points: np.ndarray, box: np.ndarray, expand: float = 0.15, min_px: float = 0.0) -> float:
     """Fraction of the 5 fingertips that fall inside the (expanded) object box."""
-    x1, y1, x2, y2 = expand_box(box, expand)
-    tips = hand_points[list(FINGERTIPS)]
-    inside = (tips[:, 0] >= x1) & (tips[:, 0] <= x2) & (tips[:, 1] >= y1) & (tips[:, 1] <= y2)
-    return float(inside.mean())
+    return float(_inside(hand_points[list(FINGERTIPS)], expand_box(box, expand, min_px)).mean())
+
+
+def landmarks_on_box(hand_points: np.ndarray, box: np.ndarray, expand: float = 0.15, min_px: float = 0.0) -> int:
+    """How many of the 21 hand landmarks fall inside the (expanded) object box."""
+    return int(_inside(hand_points, expand_box(box, expand, min_px)).sum())
+
+
+def dilate_person(person_alpha: np.ndarray, px: int, threshold: float = 0.5) -> np.ndarray:
+    """Binary person silhouette, grown by `px` so objects held against it count as touching."""
+    sil = (person_alpha > threshold).astype(np.uint8)
+    if px > 0:
+        sil = cv2.dilate(sil, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * px + 1, 2 * px + 1)))
+    return sil.astype(bool)
+
+
+def contact_fraction(obj_mask: np.ndarray | None, box: np.ndarray, person_dilated: np.ndarray) -> float:
+    """Fraction of the object's pixels (mask, or box if no mask) that overlap the person silhouette."""
+    if obj_mask is not None and obj_mask.any():
+        return float(person_dilated[obj_mask].mean())
+    h, w = person_dilated.shape
+    x1, y1, x2, y2 = np.clip(box.astype(int), 0, [w - 1, h - 1, w - 1, h - 1])
+    region = person_dilated[y1:y2 + 1, x1:x2 + 1]
+    return float(region.mean()) if region.size else 0.0
+
+
+class MotionHistory:
+    """Remembers recent box centres per track id; reports how far each object travelled."""
+
+    def __init__(self, window: int = 10, diag: float = 734.0) -> None:
+        self.window = window
+        self.diag = diag
+        self._hist: dict[int, deque[np.ndarray]] = {}
+
+    def update(self, track_ids: Sequence[int], boxes: np.ndarray) -> None:
+        seen = set()
+        for tid, b in zip(track_ids, boxes):
+            tid = int(tid)
+            seen.add(tid)
+            c = np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], dtype=np.float32)
+            self._hist.setdefault(tid, deque(maxlen=self.window)).append(c)
+        for tid in [t for t in self._hist if t not in seen and len(self._hist) > 64]:
+            del self._hist[tid]
+
+    def motion(self, track_id: int) -> float:
+        h = self._hist.get(int(track_id))
+        if not h or len(h) < 2:
+            return 0.0
+        pts = np.stack(h)
+        span = pts.max(axis=0) - pts.min(axis=0)
+        return float(np.hypot(*span) / self.diag)
+
+
+def gather_evidence(
+    hands: Sequence[np.ndarray],
+    boxes: np.ndarray,
+    class_names: Sequence[str],
+    track_ids: Sequence[int] | None,
+    masks: np.ndarray | None = None,
+    person_dilated: np.ndarray | None = None,
+    motion: MotionHistory | None = None,
+    excluded: Sequence[str] = (),
+    expand: float = 0.15,
+    min_px: float = 0.0,
+) -> list[ObjectEvidence]:
+    out = []
+    excluded_set = set(excluded)
+    for i, box in enumerate(boxes):
+        if class_names[i] in excluded_set:
+            continue
+        tid = int(track_ids[i]) if track_ids is not None else -1
+        tips = max((held_score(h, box, expand, min_px) for h in hands), default=0.0)
+        lms = max((landmarks_on_box(h, box, expand, min_px) for h in hands), default=0)
+        contact = 0.0
+        if person_dilated is not None:
+            contact = contact_fraction(masks[i] if masks is not None else None, box, person_dilated)
+        mot = motion.motion(tid) if motion is not None and tid >= 0 else 0.0
+        out.append(ObjectEvidence(i, tid, str(class_names[i]), tips, lms, contact, mot))
+    return out
+
+
+def choose(
+    evidence: Sequence[ObjectEvidence],
+    locked_id: int | None,
+    boxes: np.ndarray,
+    min_fingertips: float = 0.4,
+    min_landmarks: int = 4,
+    min_contact: float = 0.3,
+    min_motion: float = 0.02,
+) -> Candidate | None:
+    """Pick the object the user is showing this frame.
+
+    The currently locked object keeps focus on weaker evidence (hand or contact), which
+    is hysteresis on the cue itself. A new object needs a hand cue, or contact plus motion.
+    Hand evidence beats contact; within a tier the locked object wins, then the higher
+    score, then the smaller box.
+    """
+    best: tuple[tuple, Candidate] | None = None
+    for ev in evidence:
+        hand = ev.hand_cue(min_fingertips, min_landmarks)
+        contact = ev.contact >= min_contact
+        if hand:
+            rank, reason, score = 2, "hand", max(ev.fingertips, ev.landmarks / 21)
+        elif contact and ev.motion >= min_motion:
+            rank, reason, score = 1, "contact+motion", ev.contact
+        elif contact and ev.track_id == locked_id:
+            rank, reason, score = 1, "contact", ev.contact
+        else:
+            continue
+        b = boxes[ev.index]
+        area = float((b[2] - b[0]) * (b[3] - b[1]))
+        key = (rank, ev.track_id == locked_id, score, -area)
+        cand = Candidate(ev.index, ev.track_id, score, reason)
+        if best is None or key > best[0]:
+            best = (key, cand)
+    return best[1] if best else None
 
 
 def select_held(
@@ -44,28 +193,10 @@ def select_held(
     excluded: Sequence[str] = (),
     expand: float = 0.15,
     min_score: float = 0.4,
+    min_px: float = 0.0,
 ) -> Candidate | None:
-    """Pick the object most convincingly held by any hand.
-
-    Ties on score go to the smaller box: a hand inside a large object box is weaker
-    evidence than a hand gripping a small one.
-    """
+    """Hand-only selection (fingertips on the box). Kept for tests and simple callers."""
     if not len(hands) or not len(boxes):
         return None
-    excluded_set = set(excluded)
-    best: tuple[float, float, int] | None = None   # (score, -area, index)
-    for i, box in enumerate(boxes):
-        if class_names[i] in excluded_set:
-            continue
-        score = max(held_score(h, box, expand) for h in hands)
-        if score < min_score:
-            continue
-        area = float((box[2] - box[0]) * (box[3] - box[1]))
-        key = (score, -area, i)
-        if best is None or key[:2] > best[:2]:
-            best = key
-    if best is None:
-        return None
-    i = best[2]
-    tid = int(track_ids[i]) if track_ids is not None else -1
-    return Candidate(index=i, track_id=tid, score=best[0], reason="held")
+    ev = gather_evidence(hands, boxes, class_names, track_ids, excluded=excluded, expand=expand, min_px=min_px)
+    return choose(ev, None, boxes, min_fingertips=min_score, min_landmarks=99, min_contact=2.0)

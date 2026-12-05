@@ -1,7 +1,9 @@
 """SmartBlur: background blur that keeps the object you're showing sharp.
 
-    python -m smartblur              # webcam -> OBS Virtual Camera + preview window
-    python -m smartblur --no-vcam    # preview window only
+    python -m smartblur --debug                        # webcam -> OBS Virtual Camera + preview
+    python -m smartblur --record-raw recordings/a.mp4  # also save the raw camera feed for replay
+    python -m smartblur --source recordings/a.mp4 --sync --no-vcam --no-preview --log out.jsonl
+                                                       # deterministic offline replay + per-frame log
 
 Hotkeys (preview window focused): D debug overlay | B SmartBlur on/off | Q / Esc quit
 """
@@ -9,6 +11,7 @@ Hotkeys (preview window focused): D debug overlay | B SmartBlur on/off | Q / Esc
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import statistics
 import time
@@ -19,13 +22,14 @@ import mediapipe as mp
 import numpy as np
 
 from . import intent, overlay
-from .capture import LatestFrameCapture
+from .capture import LatestFrameCapture, SequentialCapture
 from .compositor import blur_background
 from .config import Config
 from .focus import FocusStateMachine
 from .hands import MediaPipeHandTracker
 from .matte import MatteComposer
 from .objects import ObjectWorker
+from .perf import tune_process
 from .person import MediaPipePersonMatte
 
 log = logging.getLogger("smartblur")
@@ -51,30 +55,56 @@ def parse_args() -> argparse.Namespace:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--source", help="video file instead of the webcam")
+    ap.add_argument("--sync", action="store_true",
+                    help="with --source: process every frame and run detection inline (deterministic eval)")
     ap.add_argument("--device", default=Config.device, help="NPU | GPU | CPU | CPU-ORT")
     ap.add_argument("--model", default=Config.model_id, help="Roboflow model id / alias")
     ap.add_argument("--no-vcam", action="store_true", help="don't send to the OBS Virtual Camera")
     ap.add_argument("--no-preview", action="store_true", help="no preview window (headless)")
     ap.add_argument("--debug", action="store_true", help="start with the debug overlay on")
-    ap.add_argument("--record", help="also write the output video to this .mp4 path")
+    ap.add_argument("--record", help="write the output video to this .mp4 path")
+    ap.add_argument("--record-raw", help="write the raw camera frames to this .mp4 path (for replay)")
+    ap.add_argument("--log", help="write a per-frame JSONL log (hands, detections, cues, focus)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds")
     return ap.parse_args()
+
+
+def frame_log(frame_id: int, t: float, hands, evidence, cand, snap) -> dict:
+    return {
+        "frame": frame_id, "t": round(t, 3),
+        "hands": len(hands),
+        "objects": [{"id": e.track_id, "cls": e.class_name, "tips": round(e.fingertips, 2), "lms": e.landmarks,
+                     "contact": round(e.contact, 2), "motion": round(e.motion, 3)} for e in evidence],
+        "evidence": None if cand is None else {"id": cand.track_id, "reason": cand.reason},
+        "state": snap.state.value, "locked": snap.locked_id,
+    }
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     args = parse_args()
+    applied = tune_process()
+    if applied:
+        log.info("Process tuning: %s", ", ".join(applied))
     cfg = Config(device=args.device, model_id=args.model)
     sx, sy = cfg.frame_w / cfg.work_w, cfg.frame_h / cfg.work_h
+    sync = bool(args.sync and args.source)
 
-    capture = LatestFrameCapture(args.source or args.camera, cfg.frame_w, cfg.frame_h, cfg.fps)
+    if sync:
+        capture = SequentialCapture(args.source, cfg.frame_w, cfg.frame_h)
+    else:
+        capture = LatestFrameCapture(args.source or args.camera, cfg.frame_w, cfg.frame_h, cfg.fps)
     person = MediaPipePersonMatte()
-    hand_tracker = MediaPipeHandTracker(cfg.num_hands)
+    hand_tracker = MediaPipeHandTracker(cfg.num_hands, cfg.hand_detection_confidence,
+                                        cfg.hand_presence_confidence, cfg.hand_tracking_confidence)
     log.info("Loading %s ...", cfg.model_id)
-    worker = ObjectWorker(cfg, capture).start()
-    log.info("Object model on %s", worker.device)
+    worker = ObjectWorker(cfg, None if sync else capture)
+    if not sync:
+        worker.start()
+    log.info("Object model on %s%s", worker.device, " (sync)" if sync else "")
     focus = FocusStateMachine(cfg.acquire_frames, cfg.release_frames)
     matte = MatteComposer(cfg.obj_mask_ema, cfg.obj_mask_dilate_px, cfg.fade_seconds)
+    motion = intent.MotionHistory(window=10, diag=float(np.hypot(cfg.work_w, cfg.work_h)))
 
     vcam = None
     if not args.no_vcam:
@@ -83,14 +113,15 @@ def main() -> None:
 
         vcam = pyvirtualcam.Camera(cfg.frame_w, cfg.frame_h, cfg.fps, fmt=PixelFormat.BGR, backend="obs")
         log.info("Streaming to %s", vcam.device)
-    writer = None
-    if args.record:
-        writer = cv2.VideoWriter(args.record, cv2.VideoWriter_fourcc(*"mp4v"), cfg.fps, (cfg.frame_w, cfg.frame_h))
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(args.record, fourcc, cfg.fps, (cfg.frame_w, cfg.frame_h)) if args.record else None
+    raw_writer = cv2.VideoWriter(args.record_raw, fourcc, cfg.fps, (cfg.frame_w, cfg.frame_h)) if args.record_raw else None
+    jsonl = open(args.log, "w", encoding="utf-8") if args.log else None
 
     debug, smart = args.debug, True
     timer = StageTimer()
-    last_id, start, last_t, n = 0, time.perf_counter(), time.perf_counter(), 0
-    ts_ms = 0
+    last_id, start, last_t, n, ts_ms = 0, time.perf_counter(), time.perf_counter(), 0, 0
+    last_obj_frame = -1
     try:
         while True:
             frame_id, frame = capture.latest(after_id=last_id)
@@ -100,12 +131,18 @@ def main() -> None:
                 continue
             last_id = frame_id
             now = time.perf_counter()
-            dt, last_t = now - last_t, now
-            t_loop = now
+            if sync:   # replay on the clip's own clock so results don't depend on machine speed
+                dt = 1.0 / capture.fps
+                ts_ms = int(frame_id * 1000 / capture.fps)
+            else:
+                dt = now - last_t
+                ts_ms = max(ts_ms + 1, int((now - start) * 1000))   # MediaPipe needs increasing timestamps
+            last_t = t_loop = now
+            if raw_writer is not None:
+                raw_writer.write(frame)
 
             work = cv2.resize(frame, (cfg.work_w, cfg.work_h), interpolation=cv2.INTER_AREA)
             image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(work, cv2.COLOR_BGR2RGB))
-            ts_ms = max(ts_ms + 1, int((now - start) * 1000))   # MediaPipe needs strictly increasing timestamps
 
             t = time.perf_counter()
             person_alpha = person.process(image, ts_ms)
@@ -115,20 +152,31 @@ def main() -> None:
             hands = hand_tracker.process(image, ts_ms)
             timer.add("hands", (time.perf_counter() - t) * 1000)
 
-            obj = worker.latest()
+            obj = worker.detect_sync(frame_id, frame) if sync else worker.latest()
             det = obj.detections if obj is not None else None
-            cand = None
-            if det is not None and len(det) and hands:
-                cand = intent.select_held(
+            if obj is not None and obj.frame_id != last_obj_frame and det.tracker_id is not None:
+                motion.update(det.tracker_id, det.xyxy)
+                last_obj_frame = obj.frame_id
+
+            evidence, cand = [], None
+            if det is not None and len(det):
+                person_dil = intent.dilate_person(person_alpha, cfg.contact_dilate_px)
+                evidence = intent.gather_evidence(
                     [h.points for h in hands], det.xyxy, det.data["class_name"], det.tracker_id,
-                    excluded=cfg.held_excluded_classes, expand=cfg.held_box_expand, min_score=cfg.held_min_score)
+                    masks=det.mask, person_dilated=person_dil, motion=motion,
+                    excluded=cfg.held_excluded_classes, expand=cfg.held_box_expand, min_px=cfg.held_min_expand_px)
+                cand = intent.choose(evidence, focus.locked_id, det.xyxy,
+                                     min_fingertips=cfg.held_min_score, min_landmarks=cfg.held_min_landmarks,
+                                     min_contact=cfg.held_min_contact, min_motion=cfg.held_min_motion)
             snap = focus.update(cand.track_id if cand else None)
             if snap.changed:
                 if snap.locked_id is None:
                     log.info("focus released")
                 else:
                     name = det.data["class_name"][cand.index] if cand else "?"
-                    log.info("focus locked: %s #%s", name, snap.locked_id)
+                    log.info("focus locked: %s #%s (%s)", name, snap.locked_id, cand.reason if cand else "?")
+            if jsonl is not None:
+                jsonl.write(json.dumps(frame_log(frame_id, now - start, hands, evidence, cand, snap)) + "\n")
 
             obj_mask = None
             if snap.locked_id is not None and det is not None and det.mask is not None and det.tracker_id is not None:
@@ -149,11 +197,13 @@ def main() -> None:
                 fps = 1000 / max(timer.p50("loop"), 1e-3)
                 hud = [
                     f"{'SMART' if smart else 'PERSON-ONLY'} blur | loop {timer.p50('loop'):.0f} ms (~{min(fps, cfg.fps):.0f} fps)",
-                    f"matte {timer.p50('matte'):.0f} | hands {timer.p50('hands'):.0f} | "
+                    f"matte {timer.p50('matte'):.0f} | hands {timer.p50('hands'):.0f} ({len(hands)} seen) | "
                     f"composite {timer.p50('composite'):.0f} ms",
-                    f"RF-DETR {worker.device} {timer.p50('detector'):.0f} ms",
+                    f"RF-DETR {worker.device} {timer.p50('detector'):.0f} ms"
+                    + (f" | evidence: {cand.reason}" if cand else ""),
                 ]
-                out = overlay.draw(out, hands, det, snap, (sx, sy), hud)
+                cues = {e.track_id: e for e in evidence}
+                out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues)
 
             if vcam is not None:
                 vcam.send(out)
@@ -179,10 +229,14 @@ def main() -> None:
         capture.close()
         person.close()
         hand_tracker.close()
-        if vcam is not None:
-            vcam.close()
-        if writer is not None:
-            writer.release()
+        for w in (vcam, ):
+            if w is not None:
+                w.close()
+        for w in (writer, raw_writer):
+            if w is not None:
+                w.release()
+        if jsonl is not None:
+            jsonl.close()
         cv2.destroyAllWindows()
         print(f"\n{n} frames in {elapsed:.1f}s = {n / max(elapsed, 1e-6):.1f} fps output")
         for name, xs in timer.all.items():

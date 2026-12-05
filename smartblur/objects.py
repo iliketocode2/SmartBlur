@@ -31,7 +31,7 @@ class ObjectResult:
 
 
 class ObjectWorker:
-    def __init__(self, cfg: Config, capture: LatestFrameCapture) -> None:
+    def __init__(self, cfg: Config, capture: LatestFrameCapture | None) -> None:
         from inference import get_model
 
         self.cfg = cfg
@@ -65,7 +65,13 @@ class ObjectWorker:
 
     def _run(self) -> None:
         last_id = 0
+        period = 1.0 / self.cfg.det_max_hz if self.cfg.det_max_hz > 0 else 0.0
+        next_t = time.perf_counter()
         while self._running:
+            wait = next_t - time.perf_counter()
+            if wait > 0:
+                time.sleep(wait)
+            next_t = time.perf_counter() + period
             frame_id, frame = self.capture.latest(after_id=last_id, timeout=0.5)
             if frame is None or frame_id == last_id:
                 if self.capture.ended:
@@ -82,10 +88,19 @@ class ObjectWorker:
             with self._lock:
                 self._result = res
 
+    def detect_sync(self, frame_id: int, frame: np.ndarray) -> ObjectResult:
+        """Run detection inline (deterministic offline evaluation). Don't mix with start()."""
+        t = time.perf_counter()
+        res = ObjectResult(frame_id, self._detect(frame), (time.perf_counter() - t) * 1000)
+        with self._lock:
+            self._result = res
+        return res
+
     def latest(self) -> ObjectResult | None:
         with self._lock:
             return self._result
 
     def close(self) -> None:
         self._running = False
-        self._thread.join(timeout=2.0)
+        if self._thread.is_alive():
+            self._thread.join(timeout=2.0)

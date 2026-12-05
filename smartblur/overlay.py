@@ -25,24 +25,28 @@ def _scaled(det: sv.Detections, sx: float, sy: float) -> sv.Detections:
 
 
 def draw(frame: np.ndarray, hands: list[Hand], det: sv.Detections | None, focus: FocusSnapshot,
-         scale: tuple[float, float], hud: list[str]) -> np.ndarray:
+         scale: tuple[float, float], hud: list[str], cues: dict | None = None) -> np.ndarray:
+    """`cues`: track_id -> intent.ObjectEvidence, shown as h<landmarks> c<contact> m<motion>."""
     sx, sy = scale
     out = frame
+    cues = cues or {}
 
     if det is not None and len(det):
         colors, labels = [], []
         for i in range(len(det)):
             tid = int(det.tracker_id[i]) if det.tracker_id is not None else -1
             name = det.data["class_name"][i]
+            ev = cues.get(tid)
+            cue = f" h{ev.landmarks} c{ev.contact:.2f} m{ev.motion:.2f}" if ev is not None else ""
             if tid == focus.locked_id:
                 colors.append(GREEN)
-                labels.append(f"{name} #{tid} SHARP")
+                labels.append(f"{name} #{tid} SHARP{cue}")
             elif tid == focus.candidate_id:
                 colors.append(AMBER)
-                labels.append(f"{name} #{tid} {int(focus.progress * 100)}%")
+                labels.append(f"{name} #{tid} {int(focus.progress * 100)}%{cue}")
             else:
                 colors.append(GREY)
-                labels.append(f"{name} #{tid}")
+                labels.append(f"{name} #{tid}{cue}")
         palette = sv.ColorPalette(colors)
         _box.color = palette
         _label.color = palette

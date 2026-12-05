@@ -78,3 +78,35 @@ class LatestFrameCapture:
         self._running = False
         self._thread.join(timeout=1.0)
         self.cap.release()
+
+
+class SequentialCapture:
+    """Deterministic file reader for offline evaluation: every frame, in order, as fast as consumed.
+
+    Same `latest()` interface as LatestFrameCapture, but never drops frames, so a clip
+    replayed with `--sync` gives identical results run to run.
+    """
+
+    is_file = True
+
+    def __init__(self, path: str, width: int, height: int) -> None:
+        self.cap = cv2.VideoCapture(path)
+        if not self.cap.isOpened():
+            raise RuntimeError(f"Could not open {path!r}")
+        self.size = (width, height)
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self.ended = False
+        self._frame_id = 0
+
+    def latest(self, after_id: int = 0, timeout: float = 1.0) -> tuple[int, np.ndarray | None]:
+        ok, frame = self.cap.read()
+        if not ok:
+            self.ended = True
+            return self._frame_id, None
+        if (frame.shape[1], frame.shape[0]) != self.size:
+            frame = cv2.resize(frame, self.size)
+        self._frame_id += 1
+        return self._frame_id, frame
+
+    def close(self) -> None:
+        self.cap.release()

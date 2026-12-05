@@ -34,11 +34,15 @@ class Hand:
 
 
 class MediaPipeHandTracker:
-    def __init__(self, num_hands: int = 2, model_path: Path = MODELS / "hand_landmarker.task") -> None:
+    def __init__(self, num_hands: int = 2, detection: float = 0.5, presence: float = 0.5, tracking: float = 0.5,
+                 model_path: Path = MODELS / "hand_landmarker.task") -> None:
         self._lm = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(model_path)),
             running_mode=vision.RunningMode.VIDEO,
             num_hands=num_hands,
+            min_hand_detection_confidence=detection,
+            min_hand_presence_confidence=presence,
+            min_tracking_confidence=tracking,
         ))
 
     def process(self, image: mp.Image, timestamp_ms: int) -> list[Hand]:

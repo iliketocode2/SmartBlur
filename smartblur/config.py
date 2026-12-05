@@ -25,15 +25,24 @@ class Config:
     model_id: str = "rfdetr-seg-nano"
     device: str = "NPU"          # NPU | GPU | CPU (OpenVINO) | CPU-ORT (stock onnxruntime)
     det_confidence: float = 0.35
+    det_max_hz: float = 12.0             # cap detector rate: frees CPU for the per-frame path
     max_object_area_frac: float = 0.35   # ignore boxes covering more of the frame than this
     held_excluded_classes: tuple[str, ...] = field(default=DEFAULT_HELD_EXCLUDED)
 
-    # Hands
+    # Hands. 0.3 was tried for partial hands: 4x slower, no extra detections on a test clip.
     num_hands: int = 2
+    hand_detection_confidence: float = 0.5
+    hand_presence_confidence: float = 0.5
+    hand_tracking_confidence: float = 0.5
 
     # Held-object intent
     held_box_expand: float = 0.15        # grow the object box by this fraction before testing fingertips
-    held_min_score: float = 0.4          # fraction of fingertips inside the box (2 of 5)
+    held_min_expand_px: float = 20.0     # ...but by at least this many work-res px (thin objects like pens)
+    held_min_score: float = 0.4          # hand cue: fraction of fingertips inside the box (2 of 5) ...
+    held_min_landmarks: int = 4          # ... or at least this many of the 21 hand landmarks on it
+    contact_dilate_px: int = 8           # grow the person silhouette before testing object overlap
+    held_min_contact: float = 0.3        # contact cue: fraction of the object mask on the person
+    held_min_motion: float = 0.02        # motion cue: travel over ~10 frames / frame diagonal
 
     # Focus state machine (frames)
     acquire_frames: int = 5
