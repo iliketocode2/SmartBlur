@@ -38,21 +38,56 @@ class TextFinder:
         CACHE.mkdir(parents=True, exist_ok=True)
         self.threshold = threshold
         self.device = device
-        self._compiled = ov.Core().compile_model(str(MODEL), device, {"CACHE_DIR": str(CACHE)})
+        core = ov.Core()
+        model = core.read_model(str(MODEL))
+        # Fold resize, BGR->RGB and DocTR's normalisation into the compiled graph, so the
+        # frame loop hands over raw uint8 camera frames (numpy preprocessing cost ~20 ms).
+        from openvino.preprocess import ColorFormat, PrePostProcessor, ResizeAlgorithm
+
+        ppp = PrePostProcessor(model)
+        ppp.input().tensor().set_element_type(ov.Type.u8).set_layout(ov.Layout("NHWC"))             .set_color_format(ColorFormat.BGR).set_spatial_dynamic_shape()
+        ppp.input().preprocess().convert_element_type(ov.Type.f32).convert_color(ColorFormat.RGB)             .resize(ResizeAlgorithm.RESIZE_LINEAR).mean((MEAN * 255).tolist()).scale((STD * 255).tolist())
+        ppp.input().model().set_layout(ov.Layout("NCHW"))
+        self._compiled = core.compile_model(ppp.build(), device, {"CACHE_DIR": str(CACHE)})
         self._request = self._compiled.create_infer_request()
 
-    def probability(self, frame_bgr: np.ndarray) -> np.ndarray:
-        """Per-pixel text probability at IN_H x IN_W."""
-        rgb = cv2.cvtColor(cv2.resize(frame_bgr, (IN_W, IN_H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-        x = ((rgb.astype(np.float32) / 255.0 - MEAN) / STD).transpose(2, 0, 1)[None]
-        logits = self._request.infer({0: x})[self._compiled.outputs[0]][0, 0]
+        self._busy = False
+
+    @staticmethod
+    def _preprocess(frame_bgr: np.ndarray) -> np.ndarray:
+        """Raw uint8 BGR frame, batched. Resize/normalise happen inside the compiled model."""
+        return np.ascontiguousarray(frame_bgr)[None]
+
+    def _output_probability(self) -> np.ndarray:
+        logits = self._request.get_output_tensor(0).data[0, 0]
         return 1.0 / (1.0 + np.exp(-logits))
 
-    def find(self, frame_bgr: np.ndarray, person_alpha: np.ndarray) -> np.ndarray:
-        """Paragraph-level text boxes (N, 4) xyxy at the person matte's (work) resolution."""
+    def probability(self, frame_bgr: np.ndarray) -> np.ndarray:
+        """Per-pixel text probability at IN_H x IN_W (blocking)."""
+        self._request.infer({0: self._preprocess(frame_bgr)})
+        return self._output_probability()
+
+    # --- non-blocking use from the frame loop -------------------------------------------
+
+    def submit(self, frame_bgr: np.ndarray) -> bool:
+        """Start text detection on the GPU without waiting. False if one is already running."""
+        if self._busy:
+            return False
+        self._request.start_async({0: self._preprocess(frame_bgr)})
+        self._busy = True
+        return True
+
+    def poll(self, person_alpha: np.ndarray) -> np.ndarray | None:
+        """Paragraph boxes if a submitted detection has finished, else None (never blocks)."""
+        if not self._busy or not self._request.wait_for(0):
+            return None
+        self._busy = False
         h, w = person_alpha.shape
-        prob = cv2.resize(self.probability(frame_bgr), (w, h), interpolation=cv2.INTER_LINEAR)
-        return group_text(prob > self.threshold, person_alpha)
+        logits = self._request.get_output_tensor(0).data[0, 0]
+        # p > t  <=>  logit > log(t / (1 - t)): skip the sigmoid over 590k pixels
+        text = (logits > np.log(self.threshold / (1.0 - self.threshold))).astype(np.uint8)
+        text = cv2.resize(text, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+        return group_text(text, person_alpha)
 
 
 def group_text(text: np.ndarray, person_alpha: np.ndarray, line_gap: tuple[int, int] = (25, 17),
@@ -65,11 +100,13 @@ def group_text(text: np.ndarray, person_alpha: np.ndarray, line_gap: tuple[int, 
         return np.zeros((0, 4), np.float32)
     grouped = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_RECT, line_gap))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(grouped, connectivity=8)
+    counts = np.bincount(labels[mask > 0], minlength=n)   # text pixels per group, one pass
+    gx, gy = line_gap[0] // 2, line_gap[1] // 2              # undo the grouping dilation
     boxes = []
     for k in range(1, n):
-        comp = labels == k
-        if int(mask[comp].sum()) < min_pixels:
+        if counts[k] < min_pixels:
             continue
-        ys, xs = np.nonzero(comp & (mask > 0))
-        boxes.append([max(0, xs.min() - pad), max(0, ys.min() - pad), min(w - 1, xs.max() + pad), min(h - 1, ys.max() + pad)])
+        x, y, bw, bh = stats[k, :4]
+        boxes.append([max(0, x + gx - pad), max(0, y + gy - pad),
+                      min(w - 1, x + bw - 1 - gx + pad), min(h - 1, y + bh - 1 - gy + pad)])
     return np.array(boxes, np.float32).reshape(-1, 4)

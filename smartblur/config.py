@@ -60,6 +60,8 @@ class Config:
     acquire_frames: int = 3              # tuned on held_test: 5 -> 3 raised recall 71% -> 80%
     release_frames: int = 25
     release_missing_weight: int = 2      # frames where the locked object isn't detected count this many times
+    release_pointed_weight: int = 4      # pointed-at lock + hand no longer pointing: misses count 4x (~0.5 s)
+    pointed_release_debounce: int = 3    # ...but only after this many consecutive frames without a pointing gesture
 
     # Matte
     primary_person_only: bool = True     # keep only the user's region of the person mask (no passers-by)

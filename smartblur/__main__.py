@@ -133,6 +133,8 @@ def main() -> None:
             log.warning("Text pointing disabled: %s", e)
     text_boxes = np.zeros((0, 4), np.float32)
     pointing_frames = 0
+    lock_reason: str | None = None
+    no_ray_streak = 0
     motion = intent.MotionHistory(window=10, diag=float(np.hypot(cfg.work_w, cfg.work_h)))
 
     vcam = None
@@ -215,10 +217,13 @@ def main() -> None:
             live_regions: list = []
             if rays and (cfg.pointing_regions or text_finder is not None):
                 t = time.perf_counter()
-                if text_finder is not None:
+                if text_finder is not None:   # async on the iGPU: submit, collect a later frame
+                    done = text_finder.poll(person_alpha)
+                    if done is not None:
+                        text_boxes = done
                     if pointing_frames % cfg.text_every_n == 0:
-                        text_boxes = text_finder.find(frame, person_alpha)
-                        timer.add("text", (time.perf_counter() - t) * 1000)
+                        text_finder.submit(frame)
+                    timer.add("text", (time.perf_counter() - t) * 1000)
                     pointing_frames += 1
                 proposals = regions.propose(work, person_alpha) if cfg.pointing_regions else np.zeros((0, 4), np.float32)
                 if len(text_boxes):   # text grouping beats edge blobs where they overlap
@@ -247,7 +252,14 @@ def main() -> None:
             locked_visible = locked_region is not None or (
                 focus.locked_id is not None and det is not None and det.tracker_id is not None
                 and bool(np.any(det.tracker_id == focus.locked_id)))
-            snap = focus.update(cand.track_id if cand else None, locked_visible)
+            if cand is not None and cand.track_id == focus.locked_id:
+                lock_reason = cand.reason          # what currently supports the lock
+            no_ray_streak = 0 if rays else no_ray_streak + 1   # debounce one-frame gesture dropouts
+            pointed_gone = lock_reason == "pointed" and no_ray_streak >= cfg.pointed_release_debounce
+            snap = focus.update(cand.track_id if cand else None, locked_visible,
+                                cfg.release_pointed_weight if pointed_gone else 1)
+            if snap.changed:
+                lock_reason = cand.reason if (cand is not None and cand.track_id == snap.locked_id) else None
             if snap.changed:
                 if snap.locked_id is None:
                     log.info("focus released")

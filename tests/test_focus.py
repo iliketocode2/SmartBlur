@@ -47,3 +47,10 @@ def test_missing_object_releases_twice_as_fast():
     fsm.update(1)
     snaps = [fsm.update(None, locked_visible=False) for _ in range(5)]
     assert snaps[-2].locked_id == 1 and snaps[-1].locked_id is None
+
+
+def test_miss_weight_speeds_up_release():
+    fsm = FocusStateMachine(acquire=1, release=8)
+    fsm.update(1)
+    snaps = [fsm.update(None, miss_weight=4) for _ in range(2)]
+    assert snaps[0].locked_id == 1 and snaps[1].locked_id is None

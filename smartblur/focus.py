@@ -40,12 +40,15 @@ class FocusStateMachine:
     def _progress(self) -> float:
         return min(1.0, self.cand_count / self.acquire) if self.cand_id is not None else 0.0
 
-    def update(self, evidence_id: int | None, locked_visible: bool = True) -> FocusSnapshot:
+    def update(self, evidence_id: int | None, locked_visible: bool = True, miss_weight: int = 1) -> FocusSnapshot:
         """`evidence_id`: track id of the object the user is showing this frame, or None.
 
         `locked_visible`: whether the locked object was detected at all this frame. Missing
         frames count double, so a put-down object releases fast instead of leaving a stale
         sharp region behind.
+
+        `miss_weight`: extra multiplier for this frame's miss, e.g. when the lock was earned
+        by pointing and the hand has stopped pointing (release in ~0.5 s, not ~1.5 s).
         """
         prev_locked = self.locked_id
 
@@ -70,7 +73,7 @@ class FocusStateMachine:
             if evidence_id == self.locked_id:
                 self.miss = 0
             elif prev_locked == self.locked_id:   # no evidence for an existing lock
-                self.miss += 1 if locked_visible else self.missing_weight
+                self.miss += max(1, miss_weight) * (1 if locked_visible else self.missing_weight)
                 if self.miss >= self.release:
                     self.locked_id, self.miss = None, 0
 
