@@ -63,8 +63,15 @@ def main() -> int:
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         ok, frame = cap.read()
         shape = frame.shape if ok else None
+        if ok:  # a camera held by another app yields black frames at ~1 fps
+            for _ in range(3):
+                ok, frame = cap.read()
+            live = bool(ok) and frame.max() >= 8
     cap.release()
     check("webcam 0 readable", bool(ok), f"frame {shape}" if shape else "is another app using the camera?")
+    if ok:
+        check("webcam 0 delivering live frames", live,
+              "" if live else "black frames: close Zoom/Meet/OBS or other SmartBlur runs using the camera")
 
     obs_installed = any(p.exists() for p in OBS_PATHS)
     check("OBS Studio installed", obs_installed, "" if obs_installed else "winget install OBSProject.OBSStudio", required=False)

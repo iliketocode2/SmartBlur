@@ -20,6 +20,7 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (0 = run until Ctrl+C)")
     args = ap.parse_args()
 
     cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
@@ -31,9 +32,10 @@ def main() -> None:
 
     with pyvirtualcam.Camera(args.width, args.height, args.fps, fmt=PixelFormat.BGR, backend="obs") as cam:
         print(f"Streaming to {cam.device}. Select it in Zoom/Meet. Ctrl+C to stop.")
-        t0, n, fps = time.perf_counter(), 0, 0.0
+        start = t0 = time.perf_counter()
+        n, fps = 0, 0.0
         try:
-            while True:
+            while not args.seconds or time.perf_counter() - start < args.seconds:
                 ok, frame = cap.read()
                 if not ok:
                     continue
@@ -49,6 +51,8 @@ def main() -> None:
                 cam.sleep_until_next_frame()
         except KeyboardInterrupt:
             pass
+        total = time.perf_counter() - start
+        print(f"Sent {n} frames in {total:.1f}s ({n / total:.1f} fps average)")
     cap.release()
 
 
