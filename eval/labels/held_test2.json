@@ -1,0 +1,15 @@
+{
+  "clip": "recordings/held_test2.mp4",
+  "time_base": "recordings/held_test2.jsonl",
+  "note": "Held-out clip: labelled from a 2 s contact sheet, scored WITHOUT retuning. A person walks behind the user at ~28-30 s and ~52-54 s.",
+  "margin": 0.75,
+  "holding": [
+    [5.0, 9.5, "bottle"],
+    [13.0, 25.0, "phone"],
+    [27.5, 37.0, "sharpie"],
+    [39.5, 63.0, "yellow card"],
+    [65.0, 75.5, "tube + clamp"],
+    [83.0, 87.0, "circuit board"]
+  ],
+  "end": 87.4
+}

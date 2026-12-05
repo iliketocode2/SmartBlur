@@ -30,7 +30,7 @@ from .hands import MediaPipeHandTracker
 from .matte import MatteComposer
 from .objects import ObjectWorker
 from .perf import tune_process
-from .person import MediaPipePersonMatte
+from .person import MediaPipePersonMatte, other_person_boxes, primary_person
 
 log = logging.getLogger("smartblur")
 WINDOW = "SmartBlur (D debug, B toggle, Q quit)"
@@ -163,10 +163,6 @@ def main() -> None:
             image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(work, cv2.COLOR_BGR2RGB))
 
             t = time.perf_counter()
-            person_alpha = person.process(image, ts_ms)
-            timer.add("matte", (time.perf_counter() - t) * 1000)
-
-            t = time.perf_counter()
             hands = hand_tracker.process(image, ts_ms)
             timer.add("hands", (time.perf_counter() - t) * 1000)
 
@@ -180,6 +176,14 @@ def main() -> None:
             if obj is not None and obj.frame_id != last_obj_frame and det.tracker_id is not None:
                 motion.update(det.tracker_id, det.xyxy)
                 last_obj_frame = obj.frame_id
+
+            t = time.perf_counter()
+            person_alpha = person.process(image, ts_ms)
+            if cfg.primary_person_only and det is not None and len(det):   # drop passers-by
+                pts = np.concatenate([h.points for h in hands]) if hands else None
+                others = other_person_boxes(det.xyxy, det.data["class_name"], det.confidence, person_alpha, pts)
+                person_alpha = primary_person(person_alpha, pts, others)
+            timer.add("matte", (time.perf_counter() - t) * 1000)
 
             evidence, cand = [], None
             if det is not None and len(det):

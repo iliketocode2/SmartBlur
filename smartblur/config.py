@@ -52,6 +52,7 @@ class Config:
     release_missing_weight: int = 2      # frames where the locked object isn't detected count this many times
 
     # Matte
+    primary_person_only: bool = True     # keep only the user's region of the person mask (no passers-by)
     obj_mask_ema: float = 0.6            # weight of the newest object mask
     obj_mask_dilate_px: int = 3
     fade_seconds: float = 0.2
