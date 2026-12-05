@@ -23,6 +23,37 @@ The brief is open-ended; for engineering and product roles it suggests extending
 - **Hand-object detectors are too slow:** 100DOH and EgoHOS run at 1–2 fps. We use geometric rules instead.
 - **Speed budget:** at least 15 fps (30 is the target) and under 100 ms of added latency.
 
+## Day 1 results (2026-12-05)
+
+**Machine:** Intel Core Ultra 9 288V, with an Arc 140V iGPU and an NPU; no NVIDIA GPU. The run was **on battery, on the Balanced power plan, with Docker and Chrome loading the CPU**, so the CPU figures are pessimistic.
+
+**Environment:**
+- Smart App Control blocks unsigned Python builds, including `uv`'s managed Python, so the venv is built from the signed python.org **3.13** (`scripts/setup.ps1`).
+- `inference` 1.10 and `mediapipe` 1.3 install side by side with no conflict.
+- Pre-trained RF-DETR models load without an API key.
+
+**OpenVINO finding:**
+- `inference` passes ONNX Runtime provider names with no device option, so the OpenVINO execution provider always runs on the CPU.
+- `smartblur/accel.py` swaps in a model compiled directly with OpenVINO and keeps Roboflow's pre- and post-processing.
+- Outputs match the CPU path: the same class, confidence within 0.01, and mask area within 0.6%.
+
+| Stage (p50, end-to-end) | ms |
+|---|---|
+| MediaPipe person matte | 8–10 |
+| MediaPipe hands | 16–34 |
+| Compositor (blur at 1/4 res, `cv2.blendLinear`; first version took 59 ms) | 8–17 |
+| RF-DETR-nano, OpenVINO GPU / NPU | 25 / 29 |
+| **RF-DETR-seg-nano, OpenVINO GPU / NPU** | **42 / 40** |
+| RF-DETR-seg-nano, stock ONNX Runtime CPU | 360–2,600 (noisy) |
+
+**Decisions:**
+- **Object masks:** RF-DETR-seg-nano runs on the **NPU** in the worker thread, as often as it can (about 25 fps). The CPU stays free for MediaPipe, and the GPU is the fallback. The "boxes-only ellipse" fallback isn't needed.
+- **Roboflow-only person matte:** viable (`--matte rfdetr`, about 24 fps on the GPU). It's worth showing in Q&A.
+- **Still open:**
+  - Install OBS (`winget install OBSProject.OBSStudio`), then test the passthrough in Zoom and Meet.
+  - Re-run `eval/bench.py` plugged in, on the Best performance power plan, with Docker closed.
+  - Start the fine-tune on Roboflow.
+
 ## Architecture
 
 **Model choice:**
