@@ -5,7 +5,7 @@
     python -m smartblur --source recordings/a.mp4 --sync --no-vcam --no-preview --log out.jsonl
                                                        # deterministic offline replay + per-frame log
 
-Hotkeys (preview window focused): D debug overlay | B SmartBlur on/off | Q / Esc quit
+Hotkeys (preview window focused): D debug overlay | C side-by-side compare | B SmartBlur on/off | Q / Esc quit
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from . import intent, overlay, regions
+from . import compare, intent, overlay, regions
 from .capture import LatestFrameCapture, SequentialCapture
 from .compositor import blur_background
 from .config import Config
@@ -65,6 +65,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-vcam", action="store_true", help="don't send to the OBS Virtual Camera")
     ap.add_argument("--no-preview", action="store_true", help="no preview window (headless)")
     ap.add_argument("--debug", action="store_true", help="start with the debug overlay on")
+    ap.add_argument("--compare", action="store_true",
+                    help="start in side-by-side mode: standard (person-only) blur | SmartBlur")
     ap.add_argument("--record", help="write the output video to this .mp4 path")
     ap.add_argument("--record-raw", help="write the raw camera frames to this .mp4 path (for replay)")
     ap.add_argument("--log", help="write a per-frame JSONL log (hands, detections, cues, focus)")
@@ -149,7 +151,7 @@ def main() -> None:
     raw_writer = cv2.VideoWriter(args.record_raw, fourcc, cfg.fps, (cfg.frame_w, cfg.frame_h)) if args.record_raw else None
     jsonl = open(args.log, "w", encoding="utf-8") if args.log else None
 
-    debug, smart = args.debug, True
+    debug, smart, compare_mode = args.debug, True, args.compare
     timer = StageTimer()
     last_id, start, last_t, n, ts_ms = 0, time.perf_counter(), time.perf_counter(), 0, 0
     last_obj_frame = -1
@@ -306,6 +308,19 @@ def main() -> None:
                 cues = {e.track_id: e for e in evidence}
                 out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues, rays, cfg.point_cone_deg, live_regions)
 
+            if compare_mode:   # left: what Zoom/Meet do today; right: SmartBlur (+ overlay if on)
+                baseline = blur_background(frame, person_alpha, cfg.blur_downscale, cfg.blur_ksize)
+                label = None
+                if snap.locked_id is not None:
+                    reg = region_tracker.get(snap.locked_id)
+                    if reg is not None:
+                        is_text = len(text_boxes) and regions.iou(reg.box[None], text_boxes).max() > 0.3
+                        label = "writing" if is_text else "that"
+                    elif det is not None and det.tracker_id is not None:
+                        rows = np.flatnonzero(det.tracker_id == snap.locked_id)
+                        label = str(det.data["class_name"][rows[0]]) if rows.size else "object"
+                out = compare.side_by_side(baseline, out, compare.describe(lock_reason, label))
+
             if vcam is not None:
                 vcam.send(out)
             if writer is not None:
@@ -317,6 +332,8 @@ def main() -> None:
                     break
                 if key == ord("d"):
                     debug = not debug
+                if key == ord("c"):
+                    compare_mode = not compare_mode
                 if key == ord("b"):
                     smart = not smart
                     log.info("SmartBlur %s", "on" if smart else "off (person-only baseline)")
