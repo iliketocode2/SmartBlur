@@ -111,3 +111,92 @@ def other_person_boxes(
         if region.size and region.mean() < max_primary_overlap:
             out.append(b)
     return np.array(out, np.float32).reshape(-1, 4)
+
+
+class UserGate:
+    """Where the user is, according to RF-DETR-Seg. Multiplied into the MediaPipe matte.
+
+    The selfie segmenter answers "does this pixel look like a person?", so jackets on a
+    hook, a chair back or a poster can stay sharp. RF-DETR's instance mask of the user
+    (confident, largest) doesn't include them. The gate is that mask, plus:
+
+    * weaker "person" masks that touch the user's hand landmarks (a raised arm sometimes
+      comes back as a separate low-confidence instance), and
+    * the hands themselves (RF-DETR has clipped a raised hand out of the person mask),
+
+    dilated for detector lag and feathered. Weak "person" masks that touch no hand (the
+    jackets scored 0.22-0.33 on the test clip) and other confident people are left out.
+
+    If the user isn't detected, the last gate is held for `hold_s`; after that only the hands
+    stay sharp. Until the detector has produced a first result, `update` returns None so the
+    matte is not gated at start-up.
+    """
+
+    def __init__(self, min_confidence: float = 0.5, dilate_px: int = 12,
+                 hand_pad_px: int = 18, hold_s: float = 1.0, feather_px: int = 4) -> None:
+        # Built at half resolution (masks are coarse anyway) and upsampled with linear
+        # interpolation, which also softens the edge: ~4x cheaper than full resolution.
+        self.min_confidence = min_confidence
+        self.hold_s = hold_s
+        self._grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(1, dilate_px // 2) + 1,) * 2)
+        self._hand_grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(1, hand_pad_px // 2) + 1,) * 2)
+        self._feather = 2 * max(0, feather_px // 2) + 1
+        self._key: object = None
+        self._body: np.ndarray | None = None          # dilated half-res mask of the user's main instance
+        self._pieces: list[np.ndarray] = []           # other person masks from the same result (half-res)
+        self._since_seen = float("inf")
+        self.started = False
+
+    def _ingest(self, people) -> None:
+        masks = None if people is None or not len(people) else people.mask
+        if masks is None:
+            self._pieces = []
+            return
+        small = masks[:, ::2, ::2].astype(np.uint8)
+        conf = np.asarray(people.confidence, np.float32)
+        areas = small.reshape(len(small), -1).sum(axis=1)
+        strong = np.flatnonzero(conf >= self.min_confidence)
+        if strong.size:
+            main = int(strong[np.argmax(areas[strong])])
+            self._body = cv2.dilate(small[main], self._grow)
+            self._since_seen = 0.0
+            self._pieces = [m for i, m in enumerate(small) if i != main]
+        else:
+            self._pieces = list(small)
+
+    def update(self, people, key: object, hand_points_list, shape: tuple[int, int],
+               dt: float) -> np.ndarray | None:
+        """`people` is the latest detector result's person detections and `key` identifies
+        that result (it is re-read every frame; new keys are ingested once). `hand_points_list`
+        holds one (N, 2) landmark array per hand, at the gate's resolution."""
+        if key is not None and key != self._key:
+            self._key = key
+            self.started = True
+            self._ingest(people)    # resets the hold clock when the user is in this result
+        if not self.started:
+            return None
+        self._since_seen += dt
+        if self._since_seen > self.hold_s:
+            self._body = None
+
+        h, w = shape
+        sh, sw = (h + 1) // 2, (w + 1) // 2
+        hands = np.zeros((sh, sw), np.uint8)
+        for pts in hand_points_list or []:
+            if pts is not None and len(pts) >= 3:
+                cv2.fillConvexPoly(hands, cv2.convexHull(np.round(pts / 2).astype(np.int32)), 1)
+        has_hands = bool(hands.any())
+        if has_hands:
+            hands = cv2.dilate(hands, self._hand_grow)
+
+        gate = hands
+        if self._body is not None:
+            gate = gate | self._body
+        if has_hands:
+            for m in self._pieces:
+                if np.any(m & hands):
+                    gate = gate | cv2.dilate(m, self._grow)
+        if not gate.any():
+            return np.zeros((h, w), np.float32)
+        soft = cv2.blur(gate.astype(np.float32), (self._feather, self._feather))
+        return cv2.resize(soft, (w, h), interpolation=cv2.INTER_LINEAR)

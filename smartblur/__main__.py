@@ -30,7 +30,7 @@ from .hands import MediaPipeHandTracker
 from .matte import MatteComposer
 from .objects import ObjectWorker
 from .perf import tune_process
-from .person import MediaPipePersonMatte, other_person_boxes, primary_person
+from .person import MediaPipePersonMatte, UserGate, other_person_boxes, primary_person
 
 log = logging.getLogger("smartblur")
 WINDOW = "SmartBlur (D debug, B toggle, Q quit)"
@@ -114,6 +114,8 @@ def main() -> None:
     else:
         capture = LatestFrameCapture(args.source or args.camera, cfg.frame_w, cfg.frame_h, cfg.fps)
     person = MediaPipePersonMatte()
+    user_gate = UserGate(cfg.user_min_confidence, cfg.user_gate_dilate_px, cfg.user_hand_pad_px,
+                         cfg.user_gate_hold_s) if cfg.user_gate else None
     hand_tracker = MediaPipeHandTracker(cfg.num_hands, cfg.hand_detection_confidence,
                                         cfg.hand_presence_confidence, cfg.hand_tracking_confidence)
     log.info("Loading %s ...", cfg.model_id)
@@ -194,16 +196,23 @@ def main() -> None:
                 last_obj_frame = obj.frame_id
 
             t = time.perf_counter()
-            person_alpha = person.process(image, ts_ms)
+            person_alpha = raw_alpha = person.process(image, ts_ms)   # raw = what Zoom/Meet would use
             if cfg.primary_person_only and det is not None and len(det):   # drop passers-by
                 pts = np.concatenate([h.points for h in hands]) if hands else None
                 others = other_person_boxes(det.xyxy, det.data["class_name"], det.confidence, person_alpha, pts)
                 person_alpha = primary_person(person_alpha, pts, others)
+            contact_alpha = person_alpha   # contact cue: ungated, so a hand the gate trims still counts
+            if user_gate is not None:   # drop what only *looks* like a person (jackets, chairs)
+                gate = user_gate.update(obj.people if obj is not None else None,
+                                        obj.frame_id if obj is not None else None,
+                                        [h.points for h in hands], person_alpha.shape, dt)
+                if gate is not None:
+                    person_alpha = person_alpha * gate
             timer.add("matte", (time.perf_counter() - t) * 1000)
 
             evidence, cand = [], None
             if det is not None and len(det):
-                person_dil = intent.dilate_person(person_alpha, cfg.contact_dilate_px)
+                person_dil = intent.dilate_person(contact_alpha, cfg.contact_dilate_px)
                 evidence = intent.gather_evidence(
                     [h.points for h in hands], det.xyxy, det.data["class_name"], det.tracker_id,
                     masks=det.mask, person_dilated=person_dil, motion=motion,
@@ -289,7 +298,7 @@ def main() -> None:
             alpha = matte.update(person_alpha, obj_mask, snap.locked_id is not None, dt)
 
             t = time.perf_counter()
-            out = blur_background(frame, alpha if smart else person_alpha, cfg.blur_downscale, cfg.blur_ksize)
+            out = blur_background(frame, alpha if smart else raw_alpha, cfg.blur_downscale, cfg.blur_ksize)
             timer.add("composite", (time.perf_counter() - t) * 1000)
             if obj is not None:
                 timer.add("detector", obj.latency_ms)
@@ -309,7 +318,7 @@ def main() -> None:
                 out = overlay.draw(out, hands, det, snap, (sx, sy), hud, cues, rays, cfg.point_cone_deg, live_regions)
 
             if compare_mode:   # left: what Zoom/Meet do today; right: SmartBlur (+ overlay if on)
-                baseline = blur_background(frame, person_alpha, cfg.blur_downscale, cfg.blur_ksize)
+                baseline = blur_background(frame, raw_alpha, cfg.blur_downscale, cfg.blur_ksize)
                 label = None
                 if snap.locked_id is not None:
                     reg = region_tracker.get(snap.locked_id)

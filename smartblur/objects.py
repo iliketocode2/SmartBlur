@@ -28,6 +28,7 @@ class ObjectResult:
     frame_id: int
     detections: sv.Detections   # work-resolution boxes, masks, class_name, tracker_id
     latency_ms: float
+    people: sv.Detections | None = None   # every "person", before the size filter and tracker (for the user gate)
 
 
 class ObjectWorker:
@@ -54,15 +55,18 @@ class ObjectWorker:
         self._thread.start()
         return self
 
-    def _detect(self, frame: np.ndarray) -> sv.Detections:
+    def _detect(self, frame: np.ndarray) -> tuple[sv.Detections, sv.Detections]:
+        """Return (tracked objects, all people). The user is usually bigger than
+        `max_object_area_frac`, so people are kept aside before that filter drops them."""
         cfg = self.cfg
         small = cv2.resize(frame, (cfg.work_w, cfg.work_h), interpolation=cv2.INTER_AREA)
         det = sv.Detections.from_inference(self.model.infer(small, confidence=cfg.det_confidence)[0])
         if len(det) == 0:
-            return det
+            return det, det
+        people = det[det.data["class_name"] == "person"]
         area_frac = det.box_area / float(cfg.work_w * cfg.work_h)
         det = det[area_frac <= cfg.max_object_area_frac]
-        return self.tracker.update(det)
+        return self.tracker.update(det), people
 
     def _run(self) -> None:
         last_id = 0
@@ -81,18 +85,19 @@ class ObjectWorker:
             last_id = frame_id
             t = time.perf_counter()
             try:
-                det = self._detect(frame)
+                det, people = self._detect(frame)
             except Exception:  # noqa: BLE001 - never let the worker die mid-demo
                 log.exception("object detection failed")
                 continue
-            res = ObjectResult(frame_id, det, (time.perf_counter() - t) * 1000)
+            res = ObjectResult(frame_id, det, (time.perf_counter() - t) * 1000, people)
             with self._lock:
                 self._result = res
 
     def detect_sync(self, frame_id: int, frame: np.ndarray) -> ObjectResult:
         """Run detection inline (deterministic offline evaluation). Don't mix with start()."""
         t = time.perf_counter()
-        res = ObjectResult(frame_id, self._detect(frame), (time.perf_counter() - t) * 1000)
+        det, people = self._detect(frame)
+        res = ObjectResult(frame_id, det, (time.perf_counter() - t) * 1000, people)
         with self._lock:
             self._result = res
         return res

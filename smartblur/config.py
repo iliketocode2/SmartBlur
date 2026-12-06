@@ -65,6 +65,11 @@ class Config:
 
     # Matte
     primary_person_only: bool = True     # keep only the user's region of the person mask (no passers-by)
+    user_gate: bool = True               # matte only where RF-DETR sees the user (MediaPipe also keeps jackets, chairs...)
+    user_min_confidence: float = 0.5     # the user's own mask; weaker "person" masks count only if they touch a hand
+    user_gate_dilate_px: int = 12        # slack for detector lag (~12 Hz) and mask edges, at work resolution
+    user_hand_pad_px: int = 18           # grow the hand-landmark hull by this much
+    user_gate_hold_s: float = 1.0       # keep the last gate this long when the user isn't detected
     obj_mask_ema: float = 0.6            # weight of the newest object mask
     obj_mask_dilate_px: int = 3
     fade_seconds: float = 0.2
