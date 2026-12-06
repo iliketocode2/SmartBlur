@@ -51,7 +51,7 @@ Background blur on Zoom and Meet keeps **you** sharp and blurs everything else, 
 Each image is one frame of the built-in side-by-side mode (`--compare`): the left half is a standard person-only blur, which is what Zoom and Meet do; the right half is SmartBlur.
 
 <p align="center">
-  <img src="assets/demo-held.jpg" width="880" alt="Side-by-side frame. Left, standard blur: the yellow card the user holds up is blurred. Right, SmartBlur: the card is sharp, captioned 'holding something up'.">
+  <img src="assets/demo-held.jpg" width="880" alt="Side-by-side frame. Left, standard blur: the circuit board the user holds up next to their face is blurred. Right, SmartBlur: the board is sharp, captioned 'holding something up'.">
 </p>
 <p align="center"><sub>Holding something up. The detector calls things the wrong name surprisingly often (a sharpie was a "knife"), so captions describe the gesture, not the class.</sub></p>
 
