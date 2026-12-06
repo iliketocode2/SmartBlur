@@ -250,7 +250,8 @@ def main() -> None:
                 boxes = np.concatenate([det.xyxy if det_n else np.zeros((0, 4), np.float32),
                                         np.array([r.box for r in live_regions], np.float32).reshape(-1, 4)])
                 names = (list(det.data["class_name"]) if det_n else []) + ["region"] * len(live_regions)
-                ids = (list(det.tracker_id) if det_n and det.tracker_id is not None else [-1] * det_n)                     + [r.track_id for r in live_regions]
+                ids = ((list(det.tracker_id) if det_n and det.tracker_id is not None else [-1] * det_n)
+                       + [r.track_id for r in live_regions])
                 if len(boxes):
                     pointed, pointed_dbg = intent.select_pointed(
                         rays, [h.points for h in hands], boxes, names, ids,
@@ -271,7 +272,6 @@ def main() -> None:
                                 cfg.release_pointed_weight if pointed_gone else 1)
             if snap.changed:
                 lock_reason = cand.reason if (cand is not None and cand.track_id == snap.locked_id) else None
-            if snap.changed:
                 if snap.locked_id is None:
                     log.info("focus released")
                 else:

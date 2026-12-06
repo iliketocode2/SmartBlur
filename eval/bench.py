@@ -6,7 +6,7 @@ each stage on the same frames so numbers are comparable:
   per-frame path : MediaPipe person matte, MediaPipe hands, blur compositor
   object worker  : Roboflow RF-DETR models via `inference` (+ supervision conversion)
 
-Prints p50/p95 per stage and the detector cadence decision from PLAN.md, and writes
+Prints p50/p95 per stage and which detector cadence that supports, and writes
 a JSON report to eval/results/.
 """
 
@@ -170,7 +170,7 @@ def bench_detector(model_id: str, device: str, frames: list[np.ndarray], n: int,
 
 
 def cadence_decision(det_rows: list[dict]) -> dict:
-    """Apply the PLAN.md decision gates to the fastest segmentation / detection models."""
+    """Pick a detector cadence from the fastest segmentation / detection model times."""
     seg = [r for r in det_rows if "seg" in r["model"]]
     det = [r for r in det_rows if "seg" not in r["model"]]
     best_seg = min(seg, key=lambda r: r["p50_ms"]) if seg else None

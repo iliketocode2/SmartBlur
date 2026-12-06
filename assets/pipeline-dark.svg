@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="540" viewBox="0 0 1280 540" role="img" aria-label="SmartBlur pipeline. Each webcam frame goes to four models: MediaPipe person matte, MediaPipe hands, Roboflow RF-DETR-Seg with ByteTrack in a background thread, and a DocTR text detector while pointing. Intent rules pick a held or pointed-at target, a focus state machine locks and releases it, and the matte (the person, gated to RF-DETR's mask of the user, plus the focused object) drives the blur sent to the OBS Virtual Camera.">
+  <rect width="1280" height="540" rx="18" fill="#121318"/>
+  <rect x="0.5" y="0.5" width="1279" height="539" rx="18" fill="none" stroke="#2a2d37"/>
+  
+  <rect x="32" y="214" width="170" height="92" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="50" y="245" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Webcam</text>
+  <text x="50" y="269" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">1280×720, 30 fps</text>
+  <text x="50" y="290" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">models at 640×360</text>
+  <path d="M202 260 L246 86" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M246 86 L240.21801693411496,92.89700455457431 L247.80847095329506,94.81642970884972 Z" fill="#7a7f91"/>
+  
+  <rect x="250" y="40" width="330" height="92" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="268" y="71" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Hands</text>
+  <text x="268" y="95" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">MediaPipe, 21 landmarks per hand</text>
+  <text x="268" y="116" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">every frame</text>
+  <path d="M202 260 L246 198" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M246 198 L238.11736291251376,202.34327440383248 L244.50227792657677,206.87450441381267 Z" fill="#7a7f91"/>
+  
+  <rect x="250" y="152" width="330" height="92" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="268" y="183" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Writing</text>
+  <text x="268" y="207" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">DocTR text detector (OpenVINO)</text>
+  <text x="268" y="228" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">only while you point</text>
+  <path d="M202 260 L246 310" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M246 310 L243.58506628947558,301.3300464145549 L237.7074451841247,306.50235298726363 Z" fill="#7a7f91"/>
+  
+  <rect x="250" y="264" width="330" height="92" rx="12" fill="#152a1f" stroke="#5cc98d" stroke-width="1.6"/>
+  <text x="268" y="295" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Objects and people</text>
+  <text x="268" y="319" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">RF-DETR-Seg via <tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">inference</tspan></text>
+  <text x="268" y="340" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd"><tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">trackers</tspan> ByteTrack, <tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">supervision</tspan></text>
+  <path d="M202 260 L246 422" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M246 422 L247.6536865169927,413.1532310472401 L240.09803583940368,415.2053830831285 Z" fill="#7a7f91"/>
+  
+  <rect x="250" y="376" width="330" height="92" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="268" y="407" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Person matte</text>
+  <text x="268" y="431" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">MediaPipe selfie segmenter</text>
+  <text x="268" y="452" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">every frame</text>
+
+  <path d="M580 86 L636 120" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M636 120 L631.1044199412949,112.44796081254817 L627.0411431169495,119.14041675852872 Z" fill="#7a7f91"/>
+  <path d="M580 198 L636 160" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M636 160 L627.0960126511555,161.31110994642663 L631.4922204091187,167.78973190553012 Z" fill="#7a7f91"/>
+  <path d="M580 300 L636 200" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M636 200 L628.6247562030246,205.15807899660098 L635.4559370173956,208.9835402526487 Z" fill="#7a7f91"/>
+  
+  <rect x="640" y="70" width="300" height="150" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="658" y="101" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Intent</text>
+  <text x="658" y="125" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">Held: hand on the object, or touching</text>
+  <text x="658" y="146" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">you at the frame edge while moving</text>
+  <text x="658" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">Pointing: finger ray, 18° cone,</text>
+  <text x="658" y="188" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">nearest object or writing</text>
+
+  <path d="M580 320 L636 350" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M636 350 L630.7050655870727,342.72238572313717 L627.0078648866291,349.62382703063173 Z" fill="#7a7f91"/>
+  <path d="M580 422 L636 410" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M636 410 L627.2556244582099,407.87023560360694 L628.8961072340599,415.5258218909067 Z" fill="#7a7f91"/>
+  
+  <rect x="640" y="300" width="300" height="150" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="658" y="331" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Matte</text>
+  <text x="658" y="355" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">person matte × user gate</text>
+  <text x="658" y="376" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">(RF-DETR’s mask of you + your hands,</text>
+  <text x="658" y="397" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">so jackets and chairs still blur)</text>
+  <text x="658" y="418" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">∪ the focused object’s mask</text>
+
+  <path d="M940 130 L996 130" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M996 130 L987.8959760788259,126.08531019299893 L987.8959760788259,133.91468980700108 Z" fill="#7a7f91"/>
+  
+  <rect x="1000" y="70" width="248" height="120" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="1018" y="101" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Focus</text>
+  <text x="1018" y="125" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">locks after 3 frames,</text>
+  <text x="1018" y="146" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">releases after ~25,</text>
+  <text x="1018" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">fades over 0.2 s</text>
+  <path d="M1040 190 L910 296" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M910 296 L918.75461246444,293.91271453857615 L913.8069275062351,287.84479902379644 Z" fill="#7a7f91"/>
+  <text x="1010" y="267" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#7a7f91">focused object</text>
+  <path d="M940 375 L996 375" stroke="#7a7f91" stroke-width="1.8" fill="none"/>
+  <path d="M996 375 L987.8959760788259,371.0853101929989 L987.8959760788259,378.9146898070011 Z" fill="#7a7f91"/>
+  
+  <rect x="1000" y="300" width="248" height="150" rx="12" fill="#1a1c22" stroke="#2a2d37" stroke-width="1"/>
+  <text x="1018" y="331" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="650" fill="#e6e7ec">Blur and send</text>
+  <text x="1018" y="355" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">blur at ¼ resolution,</text>
+  <text x="1018" y="376" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">blend with the matte →</text>
+  <text x="1018" y="397" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">OBS Virtual Camera →</text>
+  <text x="1018" y="418" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">your video-call app</text>
+
+  <rect x="32" y="488" width="18" height="18" rx="4" fill="#152a1f" stroke="#5cc98d" stroke-width="1.6"/>
+  <text x="60" y="503" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#a9adbd">Roboflow open source: <tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">inference</tspan> (RF-DETR-Seg), <tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">supervision</tspan>, <tspan font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" fill="#5cc98d">trackers</tspan>. Detection runs in its own thread at up to 12 Hz; the main loop never waits for it.</text>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" role="img" aria-label="SmartBlur: background blur that keeps what you're showing sharp. Illustration of a video call where the room is blurred but the person and the card they hold up are sharp.">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#2a2d37"/>
+    </pattern>
+    <linearGradient id="fade" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#121318" stop-opacity="1"/>
+      <stop offset="0.55" stop-color="#121318" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#121318" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="7"/></filter>
+    <clipPath id="frame"><rect x="700" y="46" width="520" height="292" rx="14"/></clipPath>
+  </defs>
+  <rect width="1280" height="380" rx="18" fill="#121318"/>
+  <rect width="1280" height="380" rx="18" fill="url(#dots)"/>
+  <rect width="1280" height="380" rx="18" fill="url(#fade)"/>
+  <rect x="0.5" y="0.5" width="1279" height="379" rx="18" fill="none" stroke="#2a2d37"/>
+
+  <text x="72" y="166" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="100" font-weight="700" letter-spacing="-4" fill="#e6e7ec">Smart<tspan fill="#5cc98d">Blur</tspan></text>
+  <text x="76" y="236" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="31" font-weight="600" letter-spacing="-0.5" fill="#e6e7ec">Background blur that knows what you mean</text>
+  <text x="76" y="280" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" fill="#a9adbd">Hold something up or point at it on a video call,</text>
+  <text x="76" y="308" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="19" fill="#a9adbd">and it stays sharp. Everything else blurs.</text>
+
+  <g clip-path="url(#frame)">
+    <rect x="700" y="46" width="520" height="292" fill="#3a3732"/>
+    <g filter="url(#blur)">
+      <rect x="700" y="246" width="520" height="92" fill="#2e2b27"/>
+      <rect x="730" y="106" width="150" height="12" fill="#6b5a46"/>
+      <rect x="730" y="176" width="150" height="12" fill="#6b5a46"/>
+      <rect x="744" y="74" width="18" height="32" fill="#4c7348"/>
+      <rect x="770" y="82" width="24" height="24" fill="#e0b53c"/>
+      <rect x="810" y="144" width="40" height="32" fill="#20232b"/>
+      <circle cx="760" cy="146" r="20" fill="#4c7348"/>
+      <path d="M1120 86 l30 0 l18 150 l-66 0 Z" fill="#20232b"/>
+      <path d="M1170 96 l26 0 l16 140 l-58 0 Z" fill="#20232b" opacity="0.8"/>
+    </g>
+    <path d="M850 338 C860 271, 900 251, 960 246 C1020 251, 1060 271, 1070 338 Z" fill="#d9d9d6"/>
+    <rect x="940" y="206" width="40" height="46" rx="10" fill="#c99c7c"/>
+    <ellipse cx="960" cy="176" rx="46" ry="54" fill="#c99c7c"/>
+    <path d="M912 158 C914 112, 1006 112, 1008 158 Z" fill="#2a6b45"/>
+    <path d="M990 154 q30 0 44 10 l-44 2 Z" fill="#2a6b45"/>
+    <rect x="1066" y="118" width="70" height="96" rx="6" fill="#e0b53c" transform="rotate(-6 1101 166)"/>
+    <rect x="1078" y="134" width="44" height="8" rx="3" fill="#e6e7ec" opacity="0.55" transform="rotate(-6 1101 166)"/>
+    <rect x="1078" y="150" width="34" height="6" rx="3" fill="#e6e7ec" opacity="0.35" transform="rotate(-6 1101 166)"/>
+    <rect x="1056" y="190" width="56" height="34" rx="14" fill="#c99c7c"/>
+    <rect x="1068" y="216" width="40" height="122" rx="12" fill="#c99c7c"/>
+  </g>
+  <rect x="700.5" y="46.5" width="519" height="291" rx="14" fill="none" stroke="#2a2d37"/>
+  <path d="M1052 122 V104 H1070" stroke="#5cc98d" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M1150 122 V104 H1132" stroke="#5cc98d" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M1052 218 V236 H1070" stroke="#5cc98d" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M1150 218 V236 H1132" stroke="#5cc98d" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <rect x="716" y="292" width="214" height="32" rx="16" fill="#121318" opacity="0.92"/>
+  <circle cx="736" cy="308" r="6" fill="#5cc98d"/>
+  <text x="750" y="314" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#e6e7ec">holding something up</text>
+</svg>
