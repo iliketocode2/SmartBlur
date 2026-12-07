@@ -72,6 +72,8 @@ class Config:
     user_gate_hold_s: float = 1.0       # keep the last gate this long when the user isn't detected
     obj_mask_ema: float = 0.6            # weight of the newest object mask
     obj_mask_dilate_px: int = 3
+    obj_unseen_hold_s: float = 0.5       # locked object unseen this long: fade its mask, so no "ghost" (0.5 kept held-object sharpness at 94%)
+    obj_stand_in_iou: float = 0.3        # locked id missing: a detection overlapping its last mask this much is the same object
     fade_seconds: float = 0.2
 
     # Compositor

@@ -27,7 +27,7 @@ from .compositor import blur_background
 from .config import Config
 from .focus import FocusStateMachine
 from .hands import MediaPipeHandTracker
-from .matte import MatteComposer
+from .matte import MatteComposer, find_stand_in
 from .objects import ObjectWorker
 from .perf import tune_process
 from .person import MediaPipePersonMatte, UserGate, other_person_boxes, primary_person
@@ -124,7 +124,7 @@ def main() -> None:
         worker.start()
     log.info("Object model on %s%s", worker.device, " (sync)" if sync else "")
     focus = FocusStateMachine(cfg.acquire_frames, cfg.release_frames, cfg.release_missing_weight)
-    matte = MatteComposer(cfg.obj_mask_ema, cfg.obj_mask_dilate_px, cfg.fade_seconds)
+    matte = MatteComposer(cfg.obj_mask_ema, cfg.obj_mask_dilate_px, cfg.fade_seconds, cfg.obj_unseen_hold_s)
     region_tracker = regions.RegionTracker()
     text_finder = None
     if cfg.pointing_text:
@@ -264,6 +264,17 @@ def main() -> None:
             locked_visible = locked_region is not None or (
                 focus.locked_id is not None and det is not None and det.tracker_id is not None
                 and bool(np.any(det.tracker_id == focus.locked_id)))
+            stand_in, stand_in_for = None, focus.locked_id   # the locked object, under a new track id
+            if (not locked_visible and focus.locked_id is not None and focus.locked_id < regions.REGION_ID_BASE
+                    and det is not None and det.mask is not None and len(det)):
+                # only an object that is still being held can stand in: a hand on it, or touching
+                # you. Something the object was put down on or in front of is neither.
+                held_rows = {e.index for e in evidence
+                             if e.hand_cue(cfg.held_min_score, cfg.held_min_landmarks)
+                             or e.contact >= cfg.held_min_contact}
+                stand_in = find_stand_in(matte.last_mask, det.mask, det.data["class_name"],
+                                         cfg.held_excluded_classes, cfg.obj_stand_in_iou, allowed=held_rows)
+                locked_visible = stand_in is not None
             if cand is not None and cand.track_id == focus.locked_id:
                 lock_reason = cand.reason          # what currently supports the lock
             no_ray_streak = 0 if rays else no_ray_streak + 1   # debounce one-frame gesture dropouts
@@ -285,7 +296,6 @@ def main() -> None:
                                 "len": round(r.length_ratio, 2)} for r in rays]
                 row["pointed"] = pointed_dbg
                 row["regions"] = len(live_regions)
-                jsonl.write(json.dumps(row) + "\n")
 
             obj_mask = None
             region = region_tracker.get(snap.locked_id) if snap.locked_id is not None else None
@@ -295,7 +305,13 @@ def main() -> None:
                 rows = np.flatnonzero(det.tracker_id == snap.locked_id)
                 if rows.size:
                     obj_mask = det.mask[rows[0]]
-            alpha = matte.update(person_alpha, obj_mask, snap.locked_id is not None, dt)
+                elif stand_in is not None and snap.locked_id == stand_in_for:
+                    obj_mask = det.mask[stand_in]
+            alpha = matte.update(person_alpha, obj_mask, snap.locked_id is not None, dt, key=snap.locked_id)
+            if jsonl is not None:
+                row["obj_seen"] = obj_mask is not None
+                row["obj_w"] = round(matte.object_weight, 3)   # how sharp the focused object is drawn
+                jsonl.write(json.dumps(row) + "\n")
 
             t = time.perf_counter()
             out = blur_background(frame, alpha if smart else raw_alpha, cfg.blur_downscale, cfg.blur_ksize)
