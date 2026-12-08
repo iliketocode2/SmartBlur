@@ -1,0 +1,372 @@
+% SmartBlur: 5-minute talk for "Build with Roboflow".
+% Compiles with pdflatex on Overleaf or locally (latexmk -pdf main.tex).
+% Overleaf: upload this folder AND the repo's assets/ folder (images are read from ../assets/ or assets/).
+% Speaker notes: change "hide notes" to "show notes on second screen=right" below.
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\tikzset{
+  box/.style={draw=rule, fill=white, rounded corners=3pt, align=left, inner sep=5pt, text width=#1},
+  box/.default=3.2cm,
+  rf/.style={box=#1, draw=accent, line width=0.9pt, fill=accent!6},
+  rf/.default=3.2cm,
+  arr/.style={-{Stealth[length=5pt]}, color=muted, line width=0.6pt},
+  lab/.style={color=muted, font=\tiny},
+}
+
+\setbeameroption{hide notes}
+\graphicspath{{../assets/}{assets/}}
+
+% ---------- A plain white theme ----------
+\definecolor{ink}{HTML}{1A1C22}
+\definecolor{muted}{HTML}{5F6470}
+\definecolor{rule}{HTML}{D9DCE3}
+\definecolor{accent}{HTML}{1E8E3E}
+\definecolor{warn}{HTML}{A15C00}
+\definecolor{codebg}{HTML}{F6F7F9}
+
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{background canvas}{bg=white}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink,bg=white}
+\setbeamercolor{title}{fg=ink}
+\setbeamercolor{subtitle}{fg=muted}
+\setbeamercolor{author}{fg=muted}
+\setbeamercolor{structure}{fg=accent}
+\setbeamercolor{alerted text}{fg=accent}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamerfont{title}{series=\bfseries,size=\Huge}
+\setbeamertemplate{itemize items}{\textcolor{accent}{\rule[0.3ex]{0.45em}{0.45em}}}
+\setbeamertemplate{frametitle}{\vspace*{0.6em}\insertframetitle\par\vspace*{-0.2em}{\color{rule}\rule{\textwidth}{0.6pt}}}
+\setbeamertemplate{footline}{%
+  \hfill{\color{muted}\scriptsize SmartBlur \quad \insertframenumber\,/\,\inserttotalframenumber}\hspace*{1.2em}\vspace*{0.8em}}
+
+\newcommand{\eyebrow}[1]{{\color{accent}\footnotesize\bfseries\MakeUppercase{#1}}}
+\newcommand{\muted}[1]{{\color{muted}#1}}
+\newcommand{\src}[1]{\par\vfill{\color{muted}\scriptsize #1}}
+
+% ---------- Code ----------
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize\color{ink},
+  keywordstyle=\color{accent},
+  commentstyle=\color{muted}\itshape,
+  stringstyle=\color{warn},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{rule}, framesep=6pt,
+  xleftmargin=6pt, xrightmargin=6pt,
+  columns=fullflexible, keepspaces=true,
+  showstringspaces=false, breaklines=false,
+  morekeywords={self,None,True,False},
+}
+\lstset{style=py}
+
+\title{SmartBlur}
+\subtitle{Background blur that keeps held and pointed-at objects sharp}
+\author{William Goldman}
+\date{Build with Roboflow \quad\textperiodcentered\quad December 2026}
+
+\begin{document}
+
+% ======================================================================
+\begin{frame}[plain]
+  \vfill
+  \eyebrow{Build with Roboflow}\par\medskip
+  {\usebeamerfont{title}\usebeamercolor[fg]{title}\inserttitle}\par\smallskip
+  {\Large\muted{Background blur for video calls that keeps an object sharp when you hold it up or point at it.}}\par\bigskip\bigskip
+  \muted{Built with Roboflow \texttt{inference}, \texttt{trackers} and \texttt{supervision}. Everything runs on the laptop.}\par\bigskip
+  \muted{\insertauthor}
+  \vfill
+  \note{Before starting: SmartBlur preview open, OBS Virtual Camera selected in the call, the call's own blur OFF, backup video queued.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{The problem with background blur}
+  \centering
+  \includegraphics[width=\textwidth]{demo-held.jpg}
+  \src{On the left is a standard person-only blur, which is what Zoom and Meet use. On the right, SmartBlur keeps the board sharp.}
+  \note{0:00--0:30. Today's blur keeps only the person. SmartBlur decides what to keep sharp from what I'm doing, not from what the object is. ``Let me show you live.''}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{Live demo}
+  \Large
+  \begin{enumerate}
+    \setlength{\itemsep}{0.6em}
+    \item Hold up a [prop], and it turns sharp.
+    \item Put it down, and it blurs again.
+    \item Point at the whiteboard, and the writing turns sharp.
+    \item Press \textbf{C} for the side-by-side view and \textbf{D} for the debug overlay.
+  \end{enumerate}
+  \note{0:30--2:00. Switch to the call. Lock takes 3 frames, release about 25 frames (about a second). If anything fails, play the backup video; don't debug live.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{How SmartBlur works}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize, node distance=0.25cm and 0.55cm]
+    \node[box=1.7cm] (cam) {\textbf{Webcam}\\\muted{1280$\times$720}};
+
+    \node[box=3.6cm, right=of cam, yshift=1.35cm] (hands) {\textbf{MediaPipe hands}\\\muted{21 keypoints, CPU, every frame}};
+    \node[rf=3.6cm, below=of hands] (det) {\textbf{RF-DETR-Seg-Nano}\\\textbf{+ ByteTrack}\\\muted{NPU, own thread, $\le$12 Hz}};
+    \node[box=3.6cm, below=of det] (text) {\textbf{DocTR text}\\\muted{iGPU, only while pointing}};
+    \node[box=3.6cm, above=of hands] (person) {\textbf{MediaPipe person matte}\\\muted{CPU, every frame}};
+
+    \node[box=3.1cm, right=of det, yshift=0.75cm] (intent) {\textbf{Intent rules}\\\muted{held or pointed-at?}};
+    \node[box=3.1cm, below=of intent] (focus) {\textbf{Focus state machine}\\\muted{lock 3 frames, release $\sim$25}};
+
+    \node[box=2.7cm, right=of intent, yshift=0.9cm] (matte) {\textbf{Matte}\\\muted{person $\times$ user gate}\\\muted{+ focused object}};
+    \node[box=2.7cm, below=of matte] (blur) {\textbf{Blur}\\\muted{$\frac14$ resolution, blend}};
+    \node[box=2.7cm, below=of blur] (vcam) {\textbf{OBS Virtual Camera}\\\muted{Zoom, Meet, any app}};
+
+    \foreach \n in {person,hands,det,text} \draw[arr] (cam.east) -- (\n.west);
+    \draw[arr] (hands.east) -- (intent.west);
+    \draw[arr] (det.east) -- (intent.west);
+    \draw[arr] (text.east) -- (intent.west);
+    \draw[arr] (intent) -- (focus);
+    \draw[arr] (person.east) -- (matte.west);
+    \draw[arr] (focus.east) -- (matte.west);
+    \draw[arr] (matte) -- (blur);
+    \draw[arr] (blur) -- (vcam);
+  \end{tikzpicture}
+  \src{The Roboflow model is outlined in green. RF-DETR also supplies the user's mask and the focused object's mask to the matte. The main loop never waits for it.}
+  \note{2:00--2:40. MediaPipe on the CPU every frame. RF-DETR-Seg-Nano through inference, tracked with ByteTrack, in a background thread on the NPU. Intent picks a target, focus locks it, the matte drives the blur, and the OBS Virtual Camera looks like a webcam to any call app.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}[fragile]{Detecting what you point at}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.6\textwidth}
+\begin{lstlisting}
+# smartblur/intent.py (abridged, simplified)
+def pointing_ray(points):
+    if any(d(tip) > 1.1 * d(pip)   # mid, ring curled
+           for pip, tip in CURL_FINGERS):
+        return None
+    if d(INDEX_TIP) < d(INDEX_PIP):  # index extended
+        return None
+    vec = points[INDEX_TIP] - points[INDEX_MCP]
+    return PointingRay(points[INDEX_TIP], unit(vec))
+
+def select_pointed(ray, boxes, cone_deg=18.0):
+    for box in boxes:   # skips people, held objects
+        angle, along = 0.0, ray_hits_box(ray, box)
+        if along is None:   # missed: angle to center
+            angle, along = angle_to(center(box), ray)
+        if angle > cone:
+            continue
+        cost = angle / cone + 0.5 * along / diag
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \setlength{\itemsep}{0.5em}
+        \item It uses MediaPipe's 21 hand keypoints rather than a gesture classifier.
+        \item An object scores best when the finger's ray passes through its box. Otherwise its center has to be within 18\textdegree{} of the ray.
+        \item If the ray hits no object, it picks nearby writing found by DocTR, or an edge blob.
+        \item It ignores class names, because the detector often gets them wrong. It once labeled a sharpie as a knife.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{2:40--3:10. Held works the same way: hand landmarks on the box, or the object touching your silhouette and moving. Gaze was dropped: removed from inference 1.2.8, and people look at the screen.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{Results}
+  \centering\small
+  \begin{tabular}{@{}llr@{}}
+    \toprule
+    \textbf{Test} & \textbf{Measure} & \textbf{Result} \\
+    \midrule
+    Holding up 5 objects, about 1 min & Frames locked while holding & \textbf{\color{accent}93.4\%} \\
+                                      & Frames locked while \emph{not} holding & \textbf{\color{warn}12.8\%} \\
+    Pointing at objects, a whiteboard & Frames locked while pointing (2 clips) & \textbf{83\% / 82\%} \\
+    Talking with hands, nothing held  & False locks per minute & \textbf{\color{warn}[\_\_]} \\
+    Live, end to end                  & Frames per second & \textbf{19--22} \\
+    RF-DETR-Seg-Nano, one frame       & Intel NPU / iGPU (OpenVINO) & \textbf{\color{accent}40 / 42 ms} \\
+                                      & Stock ONNX Runtime, CPU & 360--2,600 ms \\
+    \bottomrule
+  \end{tabular}
+  \src{Measured by replaying recorded clips and scoring them with \texttt{eval/score\_clip.py} against hand labels, ignoring 0.75 s around each label boundary. Tested on one laptop (Intel Core Ultra 9 288V) with one person. The pointing row counts frames where something locked, not whether it was the right object.}
+  \note{3:10--3:50. Fill in or delete the talking-with-hands row before the talk.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{Limitations}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.31\textwidth}
+      {\color{warn}\bfseries Unknown objects}\par\smallskip
+      \small RF-DETR is trained on COCO classes. If it never detects an object, SmartBlur can't keep that object sharp.
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      {\color{warn}\bfseries Small test set}\par\smallskip
+      \small I tested with one person on one laptop in three rooms, and tuned the thresholds on the same clips I scored.
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      {\color{warn}\bfseries Frame rate}\par\smallskip
+      \small The app runs at about 20 fps, below the camera's 30. MediaPipe hand tracking alone takes 16--34 ms per frame on the CPU.
+    \end{column}
+  \end{columns}
+  \note{About 20 seconds. The fix for unknown objects is a fine-tuned, class-agnostic ``held object'' model on Roboflow.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}[fragile]{Adding \texttt{BackgroundBlurAnnotator} to \texttt{supervision}}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.6\textwidth}
+\begin{lstlisting}
+import supervision as sv
+
+annotator = sv.BackgroundBlurAnnotator(feather=6)
+frame = annotator.annotate(scene=frame,
+                           detections=detections)
+\end{lstlisting}
+\begin{lstlisting}
+# inside annotate(): feathered edge, integer math
+k = 2 * self.feather + 1
+weight = cv2.blur(fg.astype(np.uint8) * 255, (k, k))
+np.copyto(scene, blurred, where=weight == 0)
+band = (weight > 0) & (weight < 255)
+scene[band] = (sharp * w + soft * (255 - w)
+               + 127) // 255   # (simplified)
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \setlength{\itemsep}{0.5em}
+        \item It does the opposite of \texttt{BlurAnnotator}. Detections stay sharp and everything else is blurred.
+        \item It uses masks when the detections have them and boxes otherwise, with an optional feathered edge.
+        \item It has tests in \texttt{supervision}'s existing suites, plus docs and a changelog entry.
+        \item The pull request is open as \texttt{roboflow/supervision\#3173}.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{3:50--4:10. SmartBlur's compositor is exactly this missing annotator, so I contributed it. Update the PR's status on the day.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}[fragile]{Running RF-DETR on the Intel NPU}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.6\textwidth}
+\begin{lstlisting}
+# smartblur/accel.py (abridged)
+class OpenVINOSession:  # acts like an ORT session
+    def __init__(self, onnx_path, device, ort):
+        self._compiled = ov.Core().compile_model(
+            str(onnx_path), device, config)
+        # keep ONNX metadata: inference reads it
+        self._inputs = ort.get_inputs()
+
+def accelerate(model, device):  # "NPU" or "GPU"
+    path = model.cache_file(model.weights_file)
+    model.onnx_session = OpenVINOSession(
+        path, device, model.onnx_session)
+    # Roboflow pre/post-processing unchanged
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \setlength{\itemsep}{0.5em}
+        \item \texttt{inference} gives ONNX Runtime a list of providers but no device, so OpenVINO always ran on the CPU.
+        \item \texttt{accel.py} swaps in an OpenVINO session and leaves the rest of \texttt{inference} unchanged.
+        \item The outputs match the CPU path. Classes are the same, confidence is within 0.01 and mask area is within 0.6\%.
+        \item A frame takes 40 ms on the NPU and 360--2,600 ms on the CPU.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{4:10--4:30. This matters for every AI PC with an NPU. It could be upstreamed as a device option in inference.}
+\end{frame}
+
+% ======================================================================
+\begin{frame}{Next steps}
+  \small
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.52\textwidth}>{\raggedright\arraybackslash}p{0.44\textwidth}@{}}
+    \toprule
+    \textbf{Step} & \textbf{Why} \\
+    \midrule
+    Fine-tune a class-agnostic ``held object'' RF-DETR on Roboflow & Objects outside COCO stay sharp, and the model goes on Universe \\
+    Build a keep-sharp Workflow block & Anyone can add it to a Roboflow Workflow \\
+    Add open-vocabulary prompts, such as ``keep the plant sharp'' & Users name the object instead of gesturing \\
+    Add an OpenVINO device option to \texttt{inference} upstream & Every \texttt{inference} user with an NPU gets the speedup \\
+    Package it as an OBS plugin or a built-in call feature & Users don't need to install Python \\
+    \bottomrule
+  \end{tabular}
+  \note{4:30--5:00. The fine-tune first: it uses the whole Roboflow loop (dataset, train, deploy, run).}
+\end{frame}
+
+% ======================================================================
+\begin{frame}[plain]
+  \vfill
+  \eyebrow{Thank you}\par\medskip
+  {\usebeamerfont{title}Questions?}\par\bigskip
+  \muted{\texttt{github.com/iliketocode2/SmartBlur}}\par\smallskip
+  \muted{\texttt{github.com/roboflow/supervision/pull/3173}}
+  \vfill
+  \note{Why MediaPipe? Fixed CPU budget; a Roboflow-only matte (--matte rfdetr) runs about 24 fps on the iGPU.
+  Why not detect every frame? Latency; tracking covers the gaps.
+  False triggers? 3-frame lock, about 25-frame release, fade, held needs hand or touch plus motion.
+  Privacy? All local, no API key at runtime.
+  What did you cut? Gaze and 100DOH (1--2 fps).}
+\end{frame}
+
+% ======================================================================
+\appendix
+
+\begin{frame}[fragile]{Backup: focus state machine}
+\begin{lstlisting}
+# smartblur/focus.py (abridged): acquire=3, release=25
+def update(self, evidence_id, locked_visible=True, miss_weight=1):
+    if evidence_id is not None and evidence_id != self.locked_id:
+        if evidence_id == self.cand_id: self.cand_count += 1
+        else: self.cand_id, self.cand_count = evidence_id, 1
+    if self.cand_id is not None and self.cand_count >= self.acquire:
+        self.locked_id, self.miss = self.cand_id, 0          # lock (or switch)
+    if self.locked_id is not None and evidence_id != self.locked_id:
+        # unseen frames count double, so a put-down object releases fast;
+        # a pointed-at lock releases 4x faster once the hand stops pointing
+        self.miss += max(1, miss_weight) * (1 if locked_visible else 2)
+        if self.miss >= self.release:
+            self.locked_id, self.miss = None, 0
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Backup: compositor}
+\begin{lstlisting}
+# smartblur/compositor.py
+def blur_background(frame, alpha, downscale=4, ksize=21):
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (w // downscale, h // downscale),
+                       interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (ksize, ksize), 0)
+    blurred = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+    a = cv2.resize(alpha, (256, 144), interpolation=cv2.INTER_AREA)  # feather small
+    a = cv2.GaussianBlur(a, (0, 0), 1)
+    a = np.clip(cv2.resize(a, (w, h)), 0.0, 1.0)
+    return cv2.blendLinear(frame, blurred, a, 1.0 - a)  # 8 ms vs 59 ms numpy
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Backup: jackets next to the user}
+  \centering
+  \includegraphics[width=\textwidth]{demo-jackets.jpg}
+  \src{MediaPipe's person segmenter keeps the jackets sharp (left). SmartBlur multiplies its matte by RF-DETR's mask of the user, so the jackets blur (right).}
+\end{frame}
+
+\begin{frame}{Backup: pointing at writing}
+  \centering
+  \includegraphics[width=\textwidth]{demo-pointing.jpg}
+  \src{Writing isn't a COCO class, so while you point, a DocTR text detector runs on the iGPU to find it.}
+\end{frame}
+
+\end{document}
