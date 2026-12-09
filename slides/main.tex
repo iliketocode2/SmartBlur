@@ -100,8 +100,8 @@
   \Large
   \begin{enumerate}
     \setlength{\itemsep}{0.6em}
-    \item Hold up a [prop], and it turns sharp.
-    \item Put it down, and it blurs again.
+    \item Hold up an Arduino, then a phone, and each turns sharp.
+    \item Put them down, and they blur again.
     \item Point at the whiteboard, and the writing turns sharp.
     \item Press \textbf{C} for the side-by-side view and \textbf{D} for the debug overlay.
   \end{enumerate}
@@ -189,33 +189,32 @@ def select_pointed(ray, boxes, cone_deg=18.0):
     Holding up 5 objects, about 1 min & Frames locked while holding & \textbf{\color{accent}93.4\%} \\
                                       & Frames locked while \emph{not} holding & \textbf{\color{warn}12.8\%} \\
     Pointing at objects, a whiteboard & Frames locked while pointing (2 clips) & \textbf{83\% / 82\%} \\
-    Talking with hands, nothing held  & False locks per minute & \textbf{\color{warn}[\_\_]} \\
     Live, end to end                  & Frames per second & \textbf{19--22} \\
     RF-DETR-Seg-Nano, one frame       & Intel NPU / iGPU (OpenVINO) & \textbf{\color{accent}40 / 42 ms} \\
                                       & Stock ONNX Runtime, CPU & 360--2,600 ms \\
     \bottomrule
   \end{tabular}
   \src{Measured by replaying recorded clips and scoring them with \texttt{eval/score\_clip.py} against hand labels, ignoring 0.75 s around each label boundary. Tested on one laptop (Intel Core Ultra 9 288V) with one person. The pointing row counts frames where something locked, not whether it was the right object.}
-  \note{3:10--3:50. Fill in or delete the talking-with-hands row before the talk.}
+  \note{3:10--3:35. False locks while talking with your hands haven't been measured. If asked, say you haven't seen any in testing, but there's no clip that measures it yet.}
 \end{frame}
 
 % ======================================================================
 \begin{frame}{Limitations}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.31\textwidth}
+    \begin{column}{0.47\textwidth}
       {\color{warn}\bfseries Unknown objects}\par\smallskip
-      \small RF-DETR is trained on COCO classes. If it never detects an object, SmartBlur can't keep that object sharp.
+      \small RF-DETR is trained on COCO classes. If it never detects an object, SmartBlur can't keep that object sharp.\par\bigskip
+      {\color{warn}\bfseries\normalsize Slow release}\par\smallskip
+      \small In my testing, about one object in eight stays sharp for a moment after I put it down. I haven't measured this on a recorded clip yet.
     \end{column}
-    \begin{column}{0.31\textwidth}
+    \begin{column}{0.47\textwidth}
       {\color{warn}\bfseries Small test set}\par\smallskip
-      \small I tested with one person on one laptop in three rooms, and tuned the thresholds on the same clips I scored.
-    \end{column}
-    \begin{column}{0.31\textwidth}
-      {\color{warn}\bfseries Frame rate}\par\smallskip
+      \small I tested with one person on one laptop in three rooms, and tuned the thresholds on the same clips I scored.\par\bigskip
+      {\color{warn}\bfseries\normalsize Frame rate}\par\smallskip
       \small The app runs at about 20 fps, below the camera's 30. MediaPipe hand tracking alone takes 16--34 ms per frame on the CPU.
     \end{column}
   \end{columns}
-  \note{About 20 seconds. The fix for unknown objects is a fine-tuned, class-agnostic ``held object'' model on Roboflow.}
+  \note{3:35--3:50. The fix for unknown objects is a fine-tuned, class-agnostic ``held object'' model on Roboflow.}
 \end{frame}
 
 % ======================================================================
